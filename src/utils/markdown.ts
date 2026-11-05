@@ -4,10 +4,21 @@
  */
 import MarkdownIt from 'markdown-it'
 
-// Reuse markdown-it 14.1.1 (MIT), rules_block/table.mjs, for GFM tables only.
-// Existing prose rendering stays unchanged; raw HTML, images and unsafe links
-// are never enabled by this student-only presentation option.
-const studentTableMarkdown = new MarkdownIt({ html: false, linkify: false, typographer: false }).disable('image')
+// Reuse markdown-it 14.1.1 (MIT) for inline links and student GFM tables.
+// Only explicit HTTP(S) URLs become links; raw HTML and images stay disabled.
+const studentTableMarkdown = new MarkdownIt({ html: false, linkify: true, typographer: false }).disable('image')
+studentTableMarkdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false, fuzzyIP: false })
+const validateLink = studentTableMarkdown.validateLink.bind(studentTableMarkdown)
+studentTableMarkdown.validateLink = url => /^https?:\/\//i.test(url) && validateLink(url)
+studentTableMarkdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
+  const token = tokens[index]!
+  token.attrSet('class', 'md-link')
+  token.attrSet('target', '_blank')
+  token.attrSet('rel', 'noopener noreferrer')
+  return renderer.renderToken(tokens, index, options)
+}
+studentTableMarkdown.renderer.rules.code_inline = (tokens, index) =>
+  `<code class="md-code">${escapeHtml(tokens[index]!.content)}</code>`
 studentTableMarkdown.renderer.rules.table_open = () => '<div class="md-table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table class="md-table">\n'
 studentTableMarkdown.renderer.rules.table_close = () => '</table></div>\n'
 
@@ -40,12 +51,7 @@ function escapeHtml(text: string): string {
 }
 
 function inlineMarkdown(text: string): string {
-  let s = escapeHtml(text)
-  s = s.replace(/`([^`]+)`/g, '<code class="md-code">$1</code>')
-  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-  s = s.replace(/_([^_\n]+)_/g, '<em>$1</em>')
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a class="md-link" href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-  return s
+  return studentTableMarkdown.renderInline(text)
 }
 
 function flushParagraph(buf: string[], out: string[]) {
