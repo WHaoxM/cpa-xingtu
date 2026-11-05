@@ -30,21 +30,6 @@ function renderWithTables(source: string): string {
   return out.join('')
 }
 
-/** Remove decorative emoji outside fenced code (keeps technical content intact). */
-function stripDecorativeEmoji(source: string): string {
-  const parts = source.split(/(```[\s\S]*?```)/g)
-  return parts
-    .map((part, i) => {
-      if (i % 2 === 1) return part
-      return part
-        .replace(/\p{Extended_Pictographic}/gu, '')
-        .replace(/[\uFE0F\u200D]/g, '')
-        .replace(/[ \t]{2,}/g, ' ')
-        .replace(/^ ([^\s])/gm, '$1')
-    })
-    .join('')
-}
-
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -84,7 +69,8 @@ export function renderMarkdown(source: string, options?: { studentTables?: boole
   if (!source) return ''
   if (options?.studentTables) return renderWithTables(source)
 
-  const lines = stripDecorativeEmoji(source).replace(/\r\n/g, '\n').split('\n')
+  // Symbols such as ✅ and ❌ can carry the answer's meaning, not just decoration.
+  const lines = source.replace(/\r\n/g, '\n').split('\n')
   const out: string[] = []
   const para: string[] = []
   const listItems: string[] = []
