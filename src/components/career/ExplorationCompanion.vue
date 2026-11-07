@@ -19,6 +19,8 @@ let live=true,epoch=0,timer:ReturnType<typeof setTimeout>|undefined,cursor=0,pol
 let pending:{key:string;payload:{message:string;expected_revision:number;round_id?:string}}|null=null
 const turns=computed(()=>(props.record.analysis_turns||[]).filter(t=>props.roundId?t.round_id===props.roundId||t.confirmed_round_id===props.roundId:t.round_id===null&&!t.confirmed_round_id))
 const latest=computed(()=>turns.value[turns.value.length-1])
+// A new run does not hide the last usable result until it actually succeeds.
+const displayedTurns=computed(()=>{const result=[...turns.value].reverse().find(t=>t.status==='completed'&&t.result);return result?[result]:[]})
 const active=computed(()=>(props.record.analysis_turns||[]).find(t=>!['completed','failed','cancelled'].includes(t.status)))
 const proposalTurn=computed(()=>latest.value?.result?.proposal&&!latest.value.stale&&!latest.value.confirmed_round_id?latest.value:null)
 const blocked=computed(()=>props.disabled||sending.value||!!active.value||props.record.analysis_available!==true)
@@ -120,11 +122,11 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
 
 <template>
   <section ref="root" class="companion" aria-label="一起探索方向" :aria-busy="sending||!!active">
-    <header class="companion-heading"><Icon icon="lucide:sparkles" :width="19"/><div><h2>{{ roundId?'带着实际尝试，再想一想':'先说说，你在犹豫什么？' }}</h2><p>先理解你的经历和顾虑，不急着给你选职业。</p></div></header>
+    <header class="companion-heading"><Icon icon="lucide:sparkles" :width="19"/><div><h2>{{ roundId?'带着实际尝试，再想一想':'职业探索分析' }}</h2><p>{{ roundId?'结合你的实践继续探索。':'选择方向并提出问题，生成分析后可以继续调整。' }}</p></div></header>
     <p v-if="record.analysis_available!==true" class="companion-warning">探索讨论暂未接通。你已有的方向、计划和成果仍保留；可以返回岗位舆图。</p>
     <div class="discussion">
-      <article v-for="t in turns" :key="t.turn_id" class="discussion-turn">
-        <p class="student-voice"><span>我的想法</span>{{ t.message }}</p>
+      <article v-for="t in displayedTurns" :key="t.turn_id" class="discussion-turn">
+        <p class="student-voice"><span>你的问题</span>{{ t.message }}</p>
         <template v-if="t.result">
           <p v-if="t.stale" class="companion-warning">这是当时的讨论，不再代表当前方向或最新资料。</p>
           <div class="companion-reply">{{ t.result.reply }}</div>
@@ -136,7 +138,8 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
         <p v-else-if="t.status==='failed'||t.status==='cancelled'" class="companion-warning">这次分析未完成。消息已保留，没有生成计划或替你作决定。可以重新讨论。</p>
       </article>
     </div>
-    <div v-if="active" class="companion-progress" role="status"><span class="working-dot"/>{{ progress||'分析已保存，正在核对执行进展' }}<small v-if="reads.length">已读取：{{ reads.join('、') }}</small><small v-if="pollError">{{ pollError }}</small><button type="button" @click="poll">重新读取进展</button></div>
+    <div v-if="active" class="companion-progress" role="status"><span class="working-dot"/>正在生成分析…<small v-if="pollError">{{ pollError }}</small><button v-if="pollError" type="button" @click="poll">重新读取</button></div>
+    <p v-else-if="latest && (latest.status==='failed'||latest.status==='cancelled')" class="companion-warning" role="status">本次分析未完成，请重新输入问题后重试。</p>
     <form v-if="proposalTurn?.result?.proposal" class="trial-proposal" @submit.prevent="confirm">
       <span class="proposal-label">待我确认 · 还不是已保存计划</span><h3>{{ proposalTurn.result.proposal.selected_role }} · 做一次小尝试</h3>
       <label>这次想验证的问题<textarea v-model="question" maxlength="500"/></label>
@@ -146,13 +149,16 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
       <label>我为什么愿意先试它？<input v-model="reason" maxlength="1000" placeholder="一句自己的理由就好"/></label>
       <button class="companion-primary" :disabled="blocked||proposalChanged||!reason.trim()" type="submit">确认这份安排，去实践</button>
     </form>
-    <div v-if="unifiedTask" class="companion-input">
-      <button type="button" class="companion-primary" @click="discuss()">{{task?.busy?'查看这次分析进展':'和助手继续这次探索'}}<Icon icon="lucide:arrow-right" :width="16"/></button>
-    </div>
+    <form v-if="unifiedTask" class="companion-input" @submit.prevent="discuss(message.trim())">
+      <label for="exploration-question">你想了解的问题</label>
+      <textarea id="exploration-question" v-model="message" maxlength="2000" rows="3" placeholder="例如：这两个方向的日常工作有什么不同？"/>
+      <button type="submit" class="companion-primary" :disabled="disabled||!message.trim()||task?.busy">生成探索分析<Icon icon="lucide:arrow-right" :width="16"/></button>
+      <button v-if="task?.busy" type="button" @click="discuss()">查看当前任务</button>
+    </form>
     <form v-else class="companion-input" @submit.prevent="send()">
-      <label for="exploration-thought">{{ latest?.result?.question?'我的回答或补充':'我想和你一起想一想' }}</label>
+      <label for="exploration-thought">{{ latest?.result?.question?'我的回答或补充':'你想了解的问题' }}</label>
       <textarea id="exploration-thought" v-model="message" maxlength="2000" rows="3" :placeholder="roundId?'实际做了什么、哪里卡住，或有什么喜欢与不喜欢的地方？':'例如：我喜欢做页面，也写过一些查询，但不知道更愿意把哪件事做下去。'"/>
-      <div><button class="companion-primary" :disabled="blocked||(!message.trim()&&!pending)" type="submit">{{ pending?'核对并重试原消息':turns.length?'继续一起想':'帮我一起看看' }}<Icon icon="lucide:arrow-right" :width="16"/></button><button v-if="latest?.result?.question&&!active" type="button" :disabled="blocked" @click="send('暂时不确定，请保留这个未知，先帮我看看还能怎么了解。')">暂时不确定</button></div>
+      <div><button class="companion-primary" :disabled="blocked||(!message.trim()&&!pending)" type="submit">{{ pending?'核对并重试原消息':displayedTurns.length?'再次生成':'生成探索分析' }}<Icon icon="lucide:arrow-right" :width="16"/></button><button v-if="latest?.result?.question&&!active" type="button" :disabled="blocked" @click="send('暂时不确定，请保留这个未知，先帮我看看还能怎么了解。')">暂时不确定</button></div>
     </form>
     <div v-if="error" class="companion-warning" role="alert">{{ error }}<button type="button" @click="reconcile">核对已保存进展</button></div>
     <div ref="end"/>
