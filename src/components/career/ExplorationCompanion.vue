@@ -1,56 +1,36 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue'
 import {Icon} from '@iconify/vue'
-import EvidenceSummaryPart from '@/components/agent/EvidenceSummaryPart.vue'
 import {useUserStore} from '@/stores/user'
-import {sendExplorationAnalysis,readAnalysisEvents,readExploration,confirmExplorationProposal,
-  type Exploration,type AnalysisTurn,type TrialSelection} from '@/api/careerExploration'
-import type {MessagePart} from '@/types/ai'
+import {sendExplorationAnalysis,readExploration,confirmExplorationProposal,
+  type Exploration,type TrialSelection} from '@/api/careerExploration'
 import {useAgentTaskStore} from '@/stores/agentTask'
 
 const props=defineProps<{record:Exploration;roundId?:string;disabled?:boolean;unifiedTask?:boolean}>()
 const task=props.unifiedTask?useAgentTaskStore():null
 const emit=defineEmits<{updated:[value:Exploration];confirmed:[value:Exploration]}>()
 const user=useUserStore(),message=ref(''),error=ref(''),sending=ref(false),pollError=ref('')
-const progress=ref(''),reads=ref<string[]>([]),reason=ref(''),question=ref(''),hours=ref('')
+const reason=ref(''),question=ref(''),hours=ref('')
 const end=ref<HTMLElement|null>(null)
 const root=ref<HTMLElement|null>(null)
-let live=true,epoch=0,timer:ReturnType<typeof setTimeout>|undefined,cursor=0,polledRun='',pollOwner:number|null=null
+let live=true,epoch=0,timer:ReturnType<typeof setTimeout>|undefined,pollOwner:number|null=null
 let pending:{key:string;payload:{message:string;expected_revision:number;round_id?:string}}|null=null
 const turns=computed(()=>(props.record.analysis_turns||[]).filter(t=>props.roundId?t.round_id===props.roundId||t.confirmed_round_id===props.roundId:t.round_id===null&&!t.confirmed_round_id))
 const latest=computed(()=>turns.value[turns.value.length-1])
 // A new run does not hide the last usable result until it actually succeeds.
 const displayedTurns=computed(()=>{const result=[...turns.value].reverse().find(t=>t.status==='completed'&&t.result);return result?[result]:[]})
-const active=computed(()=>(props.record.analysis_turns||[]).find(t=>!['completed','failed','cancelled'].includes(t.status)))
+const unsettled=computed(()=>(props.record.analysis_turns||[]).find(t=>!['completed','failed','cancelled','partial'].includes(t.status)))
+const active=computed(()=>unsettled.value&&['queued','planning','planned','running','steps_completed','finalizing','pause_requested','cancel_requested'].includes(unsettled.value.status)?unsettled.value:undefined)
+const waiting=computed(()=>unsettled.value&&!active.value?unsettled.value:undefined)
 const proposalTurn=computed(()=>latest.value?.result?.proposal&&!latest.value.stale&&!latest.value.confirmed_round_id?latest.value:null)
-const blocked=computed(()=>props.disabled||sending.value||!!active.value||props.record.analysis_available!==true)
+const blocked=computed(()=>props.disabled||sending.value||!!unsettled.value||props.record.analysis_available!==true)
 const proposalChanged=computed(()=>!!proposalTurn.value&&(question.value!==proposalTurn.value.result?.proposal?.question||hours.value!==proposalTurn.value.result?.proposal?.weekly_hours))
-function summary(t:AnalysisTurn):Extract<MessagePart,{type:'evidence_summary'}>{
-  const sources=(t.result?.evidence_summary||[]).map(s=>({label:s.name,status:(s.status==='read'?'read':s.status==='partial'?'partial':'unavailable') as 'read'|'partial'|'unavailable'}))
-  const scope_note=t.round_id?'student_submitted_unverified':sources.some(s=>s.label==='已确认简历'&&s.status==='unavailable')?'resume_not_cross_checked':undefined
-  return {type:'evidence_summary',title:'这次实际参考的资料',status:sources.every(s=>s.status==='read')?'complete':'partial',sources,scope_note}
-}
 function stop(){if(timer)clearTimeout(timer);timer=undefined}
 async function poll(){
-  if(props.unifiedTask)return
   stop();const t=active.value;if(!t||pollOwner===epoch)return
   const e=epoch,id=props.record.exploration_id
   pollOwner=e
-  if(polledRun!==t.run_id){polledRun=t.run_id;cursor=0;reads.value=[];progress.value='分析请求已保存，等待开始'}
   try{
-    const result=await readAnalysisEvents(t.run_id,cursor)
-    if(!live||e!==epoch)return
-    for(const event of result.data?.events||[]){
-      cursor=Math.max(cursor,event.event_seq)
-      const type=event.event_type,label=String(event.payload?.label||'')
-      if(type==='run.step_started')progress.value='正在分析这次问题'
-      if(type==='run.resource_read_started')progress.value=`正在读取${label}`
-      if(type==='run.resource_read_completed'){if(!reads.value.includes(label))reads.value.push(label);progress.value='已读到这些资料，正在结合你的问题分析'}
-      if(type==='run.finalizing')progress.value='正在整理本次答复'
-      if(type==='run.failed')progress.value='这次分析没有完成；你的输入仍已保留'
-      if(type.includes('needs_reconciliation'))progress.value='这次分析的执行状态需要核对，未自动重跑；原资料与输入仍保留'
-    }
-    if(result.data?.dispatch_status==='waiting_executor')progress.value='分析服务暂未接通，任务还未开始；输入已经保存'
     const detail=await readExploration(id)
     if(!live||e!==epoch||id!==props.record.exploration_id)return
     if(detail.data)emit('updated',detail.data)
@@ -61,10 +41,6 @@ async function poll(){
   if(live&&e===epoch&&active.value)timer=setTimeout(()=>void poll(),1600)
 }
 async function send(text?:string){
-  if(task){
-    await discuss(text)
-    return
-  }
   if(blocked.value)return
   const content=(text??message.value).trim();if(!content)return
   const e=epoch,id=props.record.exploration_id;sending.value=true;error.value=''
@@ -115,7 +91,7 @@ async function confirm(){
 }
 watch(()=>proposalTurn.value?.turn_id,()=>{const p=proposalTurn.value?.result?.proposal;question.value=p?.question||'';hours.value=p?.weekly_hours||'';reason.value=''},{immediate:true})
 watch(()=>latest.value?.turn_id+':'+!!latest.value?.result,async(value,old)=>{if(!latest.value?.result||!old)return;await nextTick();if(live)root.value?.querySelector('.discussion-turn:last-child .companion-reply')?.scrollIntoView({block:'start',behavior:'auto'})})
-watch([()=>user.currentUser?.id,()=>props.record.exploration_id,()=>props.roundId],()=>{epoch++;stop();pending=null;message.value='';error.value='';reads.value=[];progress.value='';polledRun='';sending.value=false;void poll()})
+watch([()=>user.currentUser?.id,()=>props.record.exploration_id,()=>props.roundId],()=>{epoch++;stop();pending=null;message.value='';error.value='';sending.value=false;void poll()})
 watch(()=>active.value?.run_id,(id,old)=>{if(id&&id!==old)void poll();if(!id)stop()},{immediate:true})
 onBeforeUnmount(()=>{live=false;epoch++;stop()})
 </script>
@@ -131,7 +107,6 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
           <p v-if="t.stale" class="companion-warning">这是当时的讨论，不再代表当前方向或最新资料。</p>
           <div class="companion-reply">{{ t.result.reply }}</div>
           <div v-if="t.result.comparisons.length" class="companion-comparison"><section v-for="c in t.result.comparisons" :key="c.role"><h3>{{ c.role }}</h3><p>{{ c.connection }}</p><small>还需了解：{{ c.unknown }}</small></section></div>
-          <EvidenceSummaryPart :summary="summary(t)"/>
           <p v-if="t.result.question&&!t.stale" class="companion-question"><Icon icon="lucide:message-circle-question" :width="18"/>{{ t.result.question }}</p>
           <details v-if="t!==latest&&t.result.proposal"><summary>查看当时的尝试建议</summary><p>{{ t.result.proposal.question }}</p></details>
         </template>
@@ -139,6 +114,8 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
       </article>
     </div>
     <div v-if="active" class="companion-progress" role="status"><span class="working-dot"/>正在生成分析…<small v-if="pollError">{{ pollError }}</small><button v-if="pollError" type="button" @click="poll">重新读取</button></div>
+    <p v-else-if="waiting" class="companion-warning" role="status">{{ waiting.status==='waiting_input'?'这次分析需要你补充信息。':waiting.status==='waiting_authorization'?'这次分析等待授权。':waiting.status==='paused'?'这次分析已暂停。':'这次分析的状态需要核对。' }}<button type="button" @click="reconcile">重新读取</button></p>
+    <p v-else-if="latest?.status==='partial'" class="companion-warning" role="status">这次分析尚未完整完成，可以调整问题后再次生成。</p>
     <p v-else-if="latest && (latest.status==='failed'||latest.status==='cancelled')" class="companion-warning" role="status">本次分析未完成，请重新输入问题后重试。</p>
     <form v-if="proposalTurn?.result?.proposal" class="trial-proposal" @submit.prevent="confirm">
       <span class="proposal-label">待我确认 · 还不是已保存计划</span><h3>{{ proposalTurn.result.proposal.selected_role }} · 做一次小尝试</h3>
@@ -149,17 +126,12 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
       <label>我为什么愿意先试它？<input v-model="reason" maxlength="1000" placeholder="一句自己的理由就好"/></label>
       <button class="companion-primary" :disabled="blocked||proposalChanged||!reason.trim()" type="submit">确认这份安排，去实践</button>
     </form>
-    <form v-if="unifiedTask" class="companion-input" @submit.prevent="discuss(message.trim())">
-      <label for="exploration-question">你想了解的问题</label>
-      <textarea id="exploration-question" v-model="message" maxlength="2000" rows="3" placeholder="例如：这两个方向的日常工作有什么不同？"/>
-      <button type="submit" class="companion-primary" :disabled="disabled||!message.trim()||task?.busy">生成探索分析<Icon icon="lucide:arrow-right" :width="16"/></button>
-      <button v-if="task?.busy" type="button" @click="discuss()">查看当前任务</button>
-    </form>
-    <form v-else class="companion-input" @submit.prevent="send()">
+    <form class="companion-input" @submit.prevent="send()">
       <label for="exploration-thought">{{ latest?.result?.question?'我的回答或补充':'你想了解的问题' }}</label>
       <textarea id="exploration-thought" v-model="message" maxlength="2000" rows="3" :placeholder="roundId?'实际做了什么、哪里卡住，或有什么喜欢与不喜欢的地方？':'例如：我喜欢做页面，也写过一些查询，但不知道更愿意把哪件事做下去。'"/>
       <div><button class="companion-primary" :disabled="blocked||(!message.trim()&&!pending)" type="submit">{{ pending?'核对并重试原消息':displayedTurns.length?'再次生成':'生成探索分析' }}<Icon icon="lucide:arrow-right" :width="16"/></button><button v-if="latest?.result?.question&&!active" type="button" :disabled="blocked" @click="send('暂时不确定，请保留这个未知，先帮我看看还能怎么了解。')">暂时不确定</button></div>
     </form>
+    <button v-if="unifiedTask" type="button" :disabled="disabled" @click="discuss()">和助手继续这次探索</button>
     <div v-if="error" class="companion-warning" role="alert">{{ error }}<button type="button" @click="reconcile">核对已保存进展</button></div>
     <div ref="end"/>
   </section>
