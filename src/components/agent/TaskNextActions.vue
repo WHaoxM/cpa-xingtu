@@ -5,6 +5,7 @@ import {useAgentTaskStore} from '@/stores/agentTask'
 import {useUserStore} from '@/stores/user'
 import {submitTaskResume} from '@/api/agentTask'
 import {Icon} from '@iconify/vue'
+import ConversationMarketResults from './ConversationMarketResults.vue'
 const task=useAgentTaskStore(),user=useUserStore(),router=useRouter(),saving=ref(false)
 async function submit(file_id:string){
  const session=task.sessionId,revision=task.context?.revision,owner=user.currentUser?.id
@@ -21,6 +22,7 @@ async function submit(file_id:string){
 }
 </script>
 <template>
+ <ConversationMarketResults/>
  <div v-if="task.failedQuestion" class="task-next-actions">
   <button type="button" @click="task.recoverQuestion">取回这次问题，编辑后再发送</button>
   <button type="button" @click="task.restore">核对已保存进展</button>
