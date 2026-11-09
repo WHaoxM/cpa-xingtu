@@ -284,7 +284,16 @@ export const useAgentChatStore = defineStore(
         ...message,
         id: message.id || `ai_msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       }
-      conv.messages.push(row)
+      // An unfinished run has no published reply in the persisted timeline.
+      // Its UI-only status placeholder may be reconstructed after newer turns
+      // during hydration; keep it beside its own input instead of appending it
+      // after unrelated completed replies. Never reorder persisted messages.
+      const placeholderRun = row.role === 'assistant' && !row.content && row.id.startsWith('task-reply-')
+        ? row.id.slice('task-reply-'.length) : ''
+      const inputIndex = placeholderRun
+        ? conv.messages.findIndex(item => item.id === `task-user-${placeholderRun}`) : -1
+      if (inputIndex >= 0) conv.messages.splice(inputIndex + 1, 0, row)
+      else conv.messages.push(row)
       conv.updatedAt = new Date().toISOString()
       if (row.role === 'user' && (conv.title === '新对话' || !conv.title)) {
         conv.title = titleFromText(row.content)
