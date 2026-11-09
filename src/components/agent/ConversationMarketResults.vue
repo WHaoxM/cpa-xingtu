@@ -3,14 +3,15 @@ import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useAgentTaskStore} from '@/stores/agentTask'
 import {useUserStore} from '@/stores/user'
-import {httpGet} from '@/api/adapters/httpAdapter'
+import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
 import {renderMarkdown} from '@/utils/markdown'
 
 type Source={title:string;url:string;published_at?:string|null}
-type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';result:{analysis:string;sources:Source[]}|null}
+type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';retryable:boolean;result:{analysis:string;sources:Source[]}|null}
 type View={items:Item[];has_more:boolean}
 const task=useAgentTaskStore(),user=useUserStore(),router=useRouter()
 const view=ref<View|null>(null),error=ref(false)
+const retrying=ref<string[]>([]),retryError=ref('')
 const owner=computed(()=>user.currentUser?.id||'')
 let generation=0,timer:ReturnType<typeof setTimeout>|undefined,alive=true
 function stop(){if(timer)clearTimeout(timer);timer=undefined}
@@ -29,13 +30,34 @@ async function read(expected:number,session:string,account:string){
 watch(()=>[task.sessionId,owner.value,task.activeRunId,task.busy,task.runControlSnapshot?.status,task.context?.revision],
   ([session,account],previous)=>{
     generation++;stop()
-    if(!session||!account){view.value=null;error.value=false;return}
-    if(previous&&(previous[0]!==session||previous[1]!==account)){view.value=null;error.value=false}
+    if(!session||!account){view.value=null;error.value=false;retryError.value='';return}
+    if(previous&&(previous[0]!==session||previous[1]!==account)){view.value=null;error.value=false;retryError.value=''}
     void read(generation,String(session),String(account))
   },{immediate:true})
 onBeforeUnmount(()=>{alive=false;generation++;stop()})
 function explore(item:Item){
   void router.push({name:'student-career-analysis',query:{view:'exploration',role:item.role,market_analysis_id:item.analysis_id}})
+}
+async function retry(item:Item){
+  const session=task.sessionId,account=owner.value,expected=generation
+  if(!session||!account||retrying.value.includes(item.analysis_id))return
+  retrying.value=[...retrying.value,item.analysis_id];retryError.value=''
+  const storageKey=`market-retry:${account}:${session}:${item.analysis_id}`
+  try{
+    let key=sessionStorage.getItem(storageKey)
+    if(!key){key=`retry_${crypto.randomUUID().replace(/-/g,'')}`;sessionStorage.setItem(storageKey,key)}
+    const response=await httpSend<View>('POST',`/api/career/market-analyses/${encodeURIComponent(item.analysis_id)}/retry`,
+      {session_id:session},undefined,{'Idempotency-Key':key})
+    if(!response.data)throw Error('missing data')
+    sessionStorage.removeItem(storageKey)
+    if(!alive||task.sessionId!==session||owner.value!==account)return
+    if(expected!==generation){void read(generation,session,account);return}
+    view.value=response.data;error.value=false
+    stop()
+    if(view.value.items.some(row=>row.status==='generating'))timer=setTimeout(()=>void read(expected,session,account),2500)
+  }catch{
+    if(alive&&expected===generation&&task.sessionId===session&&owner.value===account)retryError.value='暂时无法重新生成，请稍后再试。'
+  }finally{retrying.value=retrying.value.filter(id=>id!==item.analysis_id)}
 }
 function visibleSources(sources:Source[]){
   return sources.map((source,index)=>({source,index})).filter(row=>/^https?:\/\//i.test(row.source.url||''))
@@ -48,7 +70,12 @@ function visibleSources(sources:Source[]){
    <div class="conversation-market__heading"><strong>职业市场分析</strong><span>{{ item.role }} · {{ item.region }}</span></div>
    <p>{{ item.question }}</p>
    <p v-if="item.status==='generating'" role="status">正在生成分析…</p>
-   <p v-else-if="item.status==='incomplete'" role="status">本次分析未完成，请在职业分析页面重试。</p>
+   <template v-else-if="item.status==='incomplete'">
+    <p role="status">本次分析未完成。</p>
+    <button v-if="item.retryable" type="button" :disabled="retrying.includes(item.analysis_id)" @click="retry(item)">
+     {{ retrying.includes(item.analysis_id) ? '正在重新生成…' : '重新生成' }}
+    </button>
+   </template>
    <template v-else-if="item.result">
     <details><summary>查看分析结果</summary>
      <div class="conversation-market__answer" v-html="renderMarkdown(item.result.analysis)"/>
@@ -63,6 +90,7 @@ function visibleSources(sources:Source[]){
   </article>
   <p v-if="view.has_more">这里只显示最近的分析。</p>
   <p v-if="error" role="status">分析状态暂时无法更新，请稍后重新打开对话。</p>
+  <p v-if="retryError" role="status">{{ retryError }}</p>
  </section>
 </template>
 
