@@ -6,7 +6,7 @@ import {useUserStore} from '@/stores/user'
 import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
 import {renderMarkdown} from '@/utils/markdown'
 
-type Source={title:string;url:string;published_at?:string|null}
+type Source={title:string;url:string|null;published_at?:string|null}
 type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';retryable:boolean;result:{analysis:string;sources:Source[]}|null}
 type View={items:Item[];has_more:boolean}
 const task=useAgentTaskStore(),user=useUserStore(),router=useRouter()
@@ -60,7 +60,7 @@ async function retry(item:Item){
   }finally{retrying.value=retrying.value.filter(id=>id!==item.analysis_id)}
 }
 function visibleSources(sources:Source[]){
-  return sources.map((source,index)=>({source,index})).filter(row=>/^https?:\/\//i.test(row.source.url||''))
+  return sources.map((source,index)=>({source,index}))
 }
 </script>
 
@@ -81,8 +81,10 @@ function visibleSources(sources:Source[]){
      <div class="conversation-market__answer" v-html="renderMarkdown(item.result.analysis)"/>
      <div v-if="item.result.sources.length" class="conversation-market__sources">
       <strong>参考来源</strong>
-      <a v-for="row in visibleSources(item.result.sources)" :key="`${row.index}-${row.source.url}`"
-        :href="row.source.url" target="_blank" rel="noopener noreferrer">来源 {{ row.index+1 }} · {{ row.source.title }}</a>
+      <template v-for="row in visibleSources(item.result.sources)" :key="`${row.index}-${row.source.url}`">
+       <a v-if="row.source.url && /^https?:\/\//i.test(row.source.url)" :href="row.source.url" target="_blank" rel="noopener noreferrer">来源 {{ row.index+1 }} · {{ row.source.title }}</a>
+       <span v-else>来源 {{ row.index+1 }} · {{ row.source.title }}</span>
+      </template>
      </div>
     </details>
     <button type="button" @click="explore(item)">在职业探索中使用这份分析</button>

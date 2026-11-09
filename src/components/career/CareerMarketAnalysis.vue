@@ -4,16 +4,16 @@ import {Icon} from '@iconify/vue'
 import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
 import {renderMarkdown} from '@/utils/markdown'
 
-type Source = {title:string;url:string;published_at?:string|null;retrieved_at?:string|null}
-type Item = {analysis_id:string;question:string;status:string;result:{analysis:string;sources:Source[]}|null}
+type Source = {title:string;url:string|null;published_at?:string|null;retrieved_at?:string|null}
+type Item = {analysis_id:string;question:string;context?:string;status:string;result:{analysis:string;sources:Source[]}|null}
 type View = {latest:Item|null;latest_result:Item|null}
 const props=defineProps<{role:string;region:string}>()
 const emit=defineEmits<{explore:[analysisId:string]}>()
-const question=ref(''),view=ref<View|null>(null),sending=ref(false),error=ref('')
+const question=ref(''),context=ref(''),view=ref<View|null>(null),sending=ref(false),error=ref('')
 const active=computed(()=>view.value?.latest?.status==='generating')
 const unfinished=computed(()=>!!view.value?.latest&&!active.value&&view.value.latest.status!=='completed')
-let generation=0,timer:ReturnType<typeof setTimeout>|undefined,alive=true
-let pending:{key:string;role:string;region:string;question:string}|null=null
+let generation=0,timer:ReturnType<typeof setTimeout>|undefined,alive=true,hydrateInputs=true
+let pending:{key:string;role:string;region:string;question:string;context:string}|null=null
 function stop(){if(timer)clearTimeout(timer);timer=undefined}
 async function read(expected=generation){
   stop()
@@ -21,26 +21,27 @@ async function read(expected=generation){
     const response=await httpGet<View>('/api/career/market-analyses',{role:props.role,region:props.region})
     if(!alive||expected!==generation)return
     view.value=response.data||null
+    if(hydrateInputs){context.value=view.value?.latest?.context||'';hydrateInputs=false}
     if(active.value)timer=setTimeout(()=>void read(expected),2500)
   }catch{if(alive&&expected===generation)error.value='暂时无法读取分析，请稍后再试。'}
 }
 async function submit(){
   const text=question.value.trim();if(!text||sending.value||active.value)return
   const expected=generation;sending.value=true;error.value=''
-  if(pending&&(pending.role!==props.role||pending.region!==props.region||pending.question!==text)){
+  if(pending&&(pending.role!==props.role||pending.region!==props.region||pending.question!==text||pending.context!==context.value.trim())){
     error.value='上次请求尚未确认，请先重新读取。';sending.value=false;return
   }
-  if(!pending)pending={key:crypto.randomUUID(),role:props.role,region:props.region,question:text}
+  if(!pending)pending={key:crypto.randomUUID(),role:props.role,region:props.region,question:text,context:context.value.trim()}
   try{
     const response=await httpSend<View>('POST','/api/career/market-analyses',
-      {role:pending.role,region:pending.region,question:pending.question},undefined,{'Idempotency-Key':pending.key})
+      {role:pending.role,region:pending.region,question:pending.question,context:pending.context},undefined,{'Idempotency-Key':pending.key})
     if(!alive||expected!==generation)return
     view.value=response.data||null;pending=null;question.value=''
     if(active.value)timer=setTimeout(()=>void read(expected),2500)
   }catch{if(alive&&expected===generation)error.value='分析请求尚未确认，请保留问题后重试。'}
   finally{if(alive&&expected===generation)sending.value=false}
 }
-watch(()=>[props.role,props.region],()=>{generation++;stop();view.value=null;pending=null;question.value='';error.value='';sending.value=false;void read()}, {immediate:true})
+watch(()=>[props.role,props.region],()=>{generation++;stop();view.value=null;pending=null;question.value='';context.value='';hydrateInputs=true;error.value='';sending.value=false;void read()}, {immediate:true})
 watch(()=>view.value?.latest,latest=>{
   if(latest&&unfinished.value&&!question.value.trim())question.value=latest.question
 })
@@ -56,7 +57,10 @@ onBeforeUnmount(()=>{alive=false;generation++;stop()})
       <div class="market-answer" v-html="renderMarkdown(view.latest_result.result.analysis)"/>
       <div v-if="view.latest_result.result.sources.length" class="market-sources">
         <h3>参考来源</h3>
-        <a v-for="(source, index) in view.latest_result.result.sources" :key="`${index}-${source.url}`" :href="source.url" target="_blank" rel="noopener noreferrer">来源 {{ index + 1 }} · {{ source.title }}<span v-if="source.published_at"> · {{ source.published_at.slice(0,10) }}</span></a>
+        <div v-for="(source, index) in view.latest_result.result.sources" :key="`${index}-${source.url}`">
+          <a v-if="source.url && /^https?:\/\//i.test(source.url)" :href="source.url" target="_blank" rel="noopener noreferrer">来源 {{ index + 1 }} · {{ source.title }}<span v-if="source.published_at"> · {{ source.published_at.slice(0,10) }}</span></a>
+          <span v-else>来源 {{ index + 1 }} · {{ source.title }}</span>
+        </div>
       </div>
       <button type="button" class="market-explore" @click="emit('explore',view.latest_result.analysis_id)">在职业探索中使用这份分析</button>
     </article>
@@ -65,6 +69,8 @@ onBeforeUnmount(()=>{alive=false;generation++;stop()})
     <form @submit.prevent="submit">
       <label for="market-question">你想了解什么？</label>
       <textarea id="market-question" v-model="question" maxlength="2000" rows="3" placeholder="例如：这个方向的工作机会和发展趋势如何？"/>
+      <label for="market-context">补充资料（可选）</label>
+      <textarea id="market-context" v-model="context" maxlength="3000" rows="3" placeholder="粘贴你希望一起分析的岗位信息、资讯或观点"/>
       <button type="submit" :disabled="sending||active||!question.trim()">{{ view?.latest_result?'再次生成':'生成分析' }} <Icon icon="lucide:arrow-right" :width="15"/></button>
     </form>
     <p v-if="error" role="alert" class="market-status">{{ error }} <button type="button" class="market-retry" @click="read()">重新读取</button></p>
