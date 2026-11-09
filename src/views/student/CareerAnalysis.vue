@@ -6,6 +6,7 @@ import { Icon } from '@iconify/vue'
 import { ElMessage } from 'element-plus'
 import UserInfoBar from '@/components/UserInfoBar.vue'
 import CareerExplorationWorkspace from '@/components/career/CareerExplorationWorkspace.vue'
+import CareerMarketAnalysis from '@/components/career/CareerMarketAnalysis.vue'
 import { getApiMode } from '@/api/config'
 import { useAgentArtifactHandoff } from '@/composables/useAgentArtifactHandoff'
 import type { MatchPreview } from '@/types'
@@ -2113,8 +2114,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-else-if="isRealOverview" class="da-right-content overview-live-detail">
           <template v-if="hasSelectedJob"><section class="da-section"><div class="da-section__title"><Icon icon="lucide:briefcase" :width="14"/>{{ selectedJobLabel }}</div><p class="overview-muted">来自职业方向目录，不是当前招聘公告，也不是你的胜任结论。</p><p v-if="overviewDetailLoading" role="status">正在读取这项方向资料…</p><p v-else-if="overviewDetailError" role="alert">{{ overviewDetailError }} <button class="da-back" @click="loadOverviewDetail(selectedJobLabel)">重试</button></p><template v-else><h3>目录列出的技能线索</h3><div class="overview-skill-tags"><span v-for="skill in overviewSkills" :key="skill">{{ skill }}</span></div><p v-if="!overviewSkills.length" class="overview-muted">暂未列出技能依据，不补造要求。</p></template></section>
-          <section class="da-section da-section--chart"><div class="da-section__title"><Icon icon="lucide:git-compare" :width="14"/>{{ selectedProvince?selectedProvinceLabel+' · ':'' }}薪资水平对标</div><div class="overview-chart-unavailable"><Icon icon="lucide:chart-no-axes-combined" :width="24"/><p>暂缺可核验的薪资分布样本</p><small>暂时无法比较不同地区。</small></div><p v-if="selectedProvince" class="overview-muted">地区是你选定的了解范围，不代表这里更适合你。</p></section>
-          <section class="da-section da-section--ai"><div class="da-section__title"><Icon icon="lucide:sparkles" :width="14"/>AI 市场洞察</div><div class="ai-card"><p class="ai-card__content">当前只有方向目录线索，尚不足以判断地区行情。待有可信来源后，再在这里提供市场分析。</p></div></section>
+          <CareerMarketAnalysis :role="selectedJobLabel" :region="selectedProvince || '全国'" />
           <section class="da-section"><button class="da-link-btn" @click="goToCareerCenter"><Icon icon="lucide:cpu" :width="14"/>查看「{{ selectedJobLabel }}」能力图谱</button></section>
           <section class="da-section"><button class="da-link-btn" @click="openExploration"><Icon icon="lucide:compass" :width="14"/>把这个方向变成一次尝试</button><p class="overview-muted">先试一件小事，再看看自己是否愿意继续。</p></section></template>
           <div v-else class="da-right-empty"><Icon icon="lucide:mouse-pointer-click" :width="36"/><span class="da-right-empty__badge">第 1 步</span><p class="da-right-empty__title">先从气泡图选择方向</p><p class="da-right-empty__desc">看看目录列出了什么，再决定要不要亲自试试。</p></div>

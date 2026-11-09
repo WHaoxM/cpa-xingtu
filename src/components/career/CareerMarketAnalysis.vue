@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
+import {Icon} from '@iconify/vue'
+import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
+
+type Source = {title:string;url:string;published_at?:string|null;retrieved_at?:string|null}
+type Item = {analysis_id:string;question:string;status:string;result:{analysis:string;sources:Source[]}|null}
+type View = {latest:Item|null;latest_result:Item|null}
+const props=defineProps<{role:string;region:string}>()
+const question=ref(''),view=ref<View|null>(null),sending=ref(false),error=ref('')
+const active=computed(()=>view.value?.latest?.status==='generating')
+const unfinished=computed(()=>!!view.value?.latest&&!active.value&&view.value.latest.status!=='completed')
+let generation=0,timer:ReturnType<typeof setTimeout>|undefined,alive=true
+let pending:{key:string;role:string;region:string;question:string}|null=null
+function stop(){if(timer)clearTimeout(timer);timer=undefined}
+async function read(expected=generation){
+  stop()
+  try{
+    const response=await httpGet<View>('/api/career/market-analyses',{role:props.role,region:props.region})
+    if(!alive||expected!==generation)return
+    view.value=response.data||null
+    if(active.value)timer=setTimeout(()=>void read(expected),2500)
+  }catch{if(alive&&expected===generation)error.value='暂时无法读取分析，请稍后再试。'}
+}
+async function submit(){
+  const text=question.value.trim();if(!text||sending.value||active.value)return
+  const expected=generation;sending.value=true;error.value=''
+  if(pending&&(pending.role!==props.role||pending.region!==props.region||pending.question!==text)){
+    error.value='上次请求尚未确认，请先重新读取。';sending.value=false;return
+  }
+  if(!pending)pending={key:crypto.randomUUID(),role:props.role,region:props.region,question:text}
+  try{
+    const response=await httpSend<View>('POST','/api/career/market-analyses',
+      {role:pending.role,region:pending.region,question:pending.question},undefined,{'Idempotency-Key':pending.key})
+    if(!alive||expected!==generation)return
+    view.value=response.data||null;pending=null;question.value=''
+    if(active.value)timer=setTimeout(()=>void read(expected),2500)
+  }catch{if(alive&&expected===generation)error.value='分析请求尚未确认，请保留问题后重试。'}
+  finally{if(alive&&expected===generation)sending.value=false}
+}
+watch(()=>[props.role,props.region],()=>{generation++;stop();view.value=null;pending=null;question.value='';error.value='';sending.value=false;void read()}, {immediate:true})
+watch(()=>view.value?.latest,latest=>{
+  if(latest&&unfinished.value&&!question.value.trim())question.value=latest.question
+})
+onBeforeUnmount(()=>{alive=false;generation++;stop()})
+</script>
+
+<template>
+  <section class="market-analysis" aria-label="职业市场分析">
+    <div class="market-heading"><Icon icon="lucide:sparkles" :width="15"/><h2>职业市场分析</h2></div>
+    <p class="market-context">{{ role }} · {{ region }}</p>
+    <article v-if="view?.latest_result?.result" class="market-result">
+      <p class="market-question">{{ view.latest_result.question }}</p>
+      <div class="market-answer">{{ view.latest_result.result.analysis }}</div>
+      <div v-if="view.latest_result.result.sources.length" class="market-sources">
+        <h3>参考来源</h3>
+        <a v-for="source in view.latest_result.result.sources" :key="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title }}<span v-if="source.published_at"> · {{ source.published_at.slice(0,10) }}</span></a>
+      </div>
+    </article>
+    <p v-if="active" role="status" class="market-status">正在生成分析…</p>
+    <p v-else-if="unfinished" role="status" class="market-status">本次分析未完成，请稍后重试。</p>
+    <form @submit.prevent="submit">
+      <label for="market-question">你想了解什么？</label>
+      <textarea id="market-question" v-model="question" maxlength="2000" rows="3" placeholder="例如：这个方向的工作机会和发展趋势如何？"/>
+      <button type="submit" :disabled="sending||active||!question.trim()">{{ view?.latest_result?'再次生成':'生成分析' }} <Icon icon="lucide:arrow-right" :width="15"/></button>
+    </form>
+    <p v-if="error" role="alert" class="market-status">{{ error }} <button type="button" class="market-retry" @click="read()">重新读取</button></p>
+  </section>
+</template>
+
+<style scoped>
+.market-analysis{padding:20px 0;border-top:1px solid #ded4c6;color:var(--text-100);font-size:14px;line-height:1.7}.market-heading{display:flex;align-items:center;gap:8px;color:var(--primary-100)}.market-heading h2{font-size:16px;margin:0;font-weight:600}.market-context{color:var(--text-300);margin:6px 0 14px}.market-result{padding:14px 0}.market-question{font-weight:600;margin:0 0 12px}.market-answer{white-space:pre-wrap;overflow-wrap:anywhere}.market-sources{border-top:1px solid #ded4c6;margin-top:18px;padding-top:12px}.market-sources h3{font-size:13px;margin:0 0 8px}.market-sources a{display:block;color:var(--primary-100);overflow-wrap:anywhere;margin:6px 0}.market-sources span,.market-status{font-size:12px;color:var(--text-300)}form{display:grid;gap:8px}label{font-size:13px}textarea{box-sizing:border-box;width:100%;font:inherit;padding:10px;background:#faf8f1;border:1px solid #d4c5b2;border-radius:4px;resize:vertical;color:inherit}form button{justify-self:start;display:flex;gap:8px;align-items:center;border:0;border-radius:4px;background:var(--primary-100);color:white;padding:9px 14px;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.market-retry{background:none;border:0;color:var(--primary-100);cursor:pointer}
+</style>
