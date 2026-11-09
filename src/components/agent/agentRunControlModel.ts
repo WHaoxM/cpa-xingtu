@@ -10,7 +10,7 @@ export const statusLabel = (status: string): string => ({
   running: '正在执行', steps_completed: '步骤已完成', finalizing: '正在整理成果',
   pause_requested: '将在安全点暂停', paused: '已暂停', waiting_input: '等待你补充',
   waiting_authorization: '等待授权', cancel_requested: '正在取消',
-  needs_reconciliation: '需要核对执行结果', completed: '已完成',
+  needs_reconciliation: '这次处理遇到问题', completed: '已完成',
   partial: '部分完成', failed: '执行失败', cancelled: '已取消',
 } as Record<string, string>)[status] || '状态待核对'
 
