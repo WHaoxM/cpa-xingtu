@@ -634,17 +634,21 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
    const turns=context.value.turns||[],last=turns[turns.length-1]
    if(last?.status==='failed'&&(!context.value.active_run_id||context.value.active_run_status==='failed'))error.value=last.reply||'这次分析未完成，请先核对进展。'
    const preferredRunId=typeof preferredRun==='string'?preferredRun:preferredRun?.run_id
-   const runId=preferredRunId||context.value.active_run_id||context.value.last_run_id||last?.run_id||''
+   const waitingRunId=typeof preferredRun==='object'&&preferredRun
+    &&['completed','failed','cancelled','partial'].includes(preferredRun.status)
+    &&['waiting_input','waiting_authorization','paused'].includes(context.value.active_run_status||'')
+    ?context.value.active_run_id:''
+   const runId=waitingRunId||preferredRunId||context.value.active_run_id||context.value.last_run_id||last?.run_id||''
     restoreFollowupMessages(sid,runId)
    if(runId!==activeRunId.value){
     clearRunControlState();activeRunId.value=runId
    }
    if(!runId){busy.value=false;progress.value='';return}
    runControlError.value=''
-    let run=typeof preferredRun==='object'&&preferredRun?preferredRun:await readRunSnapshot(runId,e,sid,true)
+    let run=typeof preferredRun==='object'&&preferredRun?.run_id===runId?preferredRun:await readRunSnapshot(runId,e,sid,true)
    if(!current(e,sid)||activeRunId.value!==runId)return
    if(run){
-    if(typeof preferredRun==='object'&&preferredRun)applyRunSnapshot(run,e,sid)
+    if(typeof preferredRun==='object'&&preferredRun?.run_id===runId)applyRunSnapshot(run,e,sid)
      if(run.status!=='needs_reconciliation')run=await recoverClassifiedFollowup(sid,runId,e)||run
     updateRunActivity(run,e,sid,startPolling)
     if(run.status==='needs_reconciliation')error.value='这次任务需要先核对执行结果，暂不重复提交。'
