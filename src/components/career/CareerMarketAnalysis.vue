@@ -56,7 +56,7 @@ onBeforeUnmount(()=>{alive=false;generation++;stop()})
       <div class="market-answer" v-html="renderMarkdown(view.latest_result.result.analysis)"/>
       <div v-if="view.latest_result.result.sources.length" class="market-sources">
         <h3>参考来源</h3>
-        <a v-for="source in view.latest_result.result.sources" :key="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title }}<span v-if="source.published_at"> · {{ source.published_at.slice(0,10) }}</span></a>
+        <a v-for="(source, index) in view.latest_result.result.sources" :key="`${index}-${source.url}`" :href="source.url" target="_blank" rel="noopener noreferrer">来源 {{ index + 1 }} · {{ source.title }}<span v-if="source.published_at"> · {{ source.published_at.slice(0,10) }}</span></a>
       </div>
       <button type="button" class="market-explore" @click="emit('explore',view.latest_result.analysis_id)">在职业探索中使用这份分析</button>
     </article>
