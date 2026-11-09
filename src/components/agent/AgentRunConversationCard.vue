@@ -5,6 +5,7 @@ import type { AgentRunControlRequest } from './agentRunControlModel'
 import { isAgentRunActive, needsAgentRunAttention, summarizeAgentRun } from './agentRunEventModel'
 import AgentRunControlPanel from './AgentRunControlPanel.vue'
 import AgentRunTimeline from './AgentRunTimeline.vue'
+import { canResumeTask, statusLabel } from './agentRunControlModel'
 
 const props = withDefaults(defineProps<{
   ownerKey: string
@@ -24,9 +25,10 @@ const props = withDefaults(defineProps<{
   } | null
   savedPlan?: AgentRunControlSnapshot['current_plan']
   interactive?: boolean
+  showDiagnostics?: boolean
 }>(), {
   fallbackStatus: '', events: () => [], syncState: 'idle', syncError: '', busy: false,
-  controlError: '', saveState: null, savedPlan: null, interactive: false,
+  controlError: '', saveState: null, savedPlan: null, interactive: false, showDiagnostics: false,
 })
 
 const emit = defineEmits<{
@@ -84,7 +86,15 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 </script>
 
 <template>
+  <div v-if="!showDiagnostics" class="agent-run-card__student" role="status" aria-live="polite">
+    <span class="agent-run-card__indicator" :data-status="run?.status || fallbackStatus" aria-hidden="true" />
+    <span>{{ run?.status || fallbackStatus ? statusLabel(run?.status || fallbackStatus) : '正在处理' }}</span>
+    <button v-if="interactive && run && canResumeTask(run)" type="button" :disabled="busy"
+      @click="emit('resume', { expected_revision: run.current_contract_revision })">继续任务</button>
+    <span v-if="controlError" role="alert">暂时无法继续，请稍后重试。</span>
+  </div>
   <details
+    v-else
     ref="disclosure"
     class="agent-run-card"
     :open="expanded"
@@ -135,6 +145,8 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 </template>
 
 <style scoped>
+.agent-run-card__student { display: flex; align-items: center; gap: 10px; min-height: 36px; color: var(--color-text-secondary, #776e62); font-size: 13px; }
+.agent-run-card__student button { min-height: 36px; padding: 5px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: inherit; font: inherit; cursor: pointer; }
 .agent-run-card {
   min-width: 0;
   margin: 10px 0 0 38px;
