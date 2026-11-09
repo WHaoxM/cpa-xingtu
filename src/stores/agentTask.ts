@@ -741,9 +741,11 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
      if(!activeRunId.value||activeRunId.value!==expectedCurrentRun||!runControlSnapshot.value||runControlSnapshot.value.run_id!==expectedCurrentRun){
       error.value='当前任务状态尚未完整读取；没有启动新运行。请先重新读取任务状态。';return
      }
-     if(files.length){error.value='当前任务的自然语言续接暂不接受新附件；未新建任务。请先完成当前跟进，再另开任务关联材料。';return}
-     await startFollowup(content,sid,e)
-     return
+     if(!['completed','failed','cancelled','partial'].includes(runControlSnapshot.value.status)){
+      if(files.length){error.value='当前任务的自然语言续接暂不接受新附件；未新建任务。请先完成当前跟进，再另开任务关联材料。';return}
+      await startFollowup(content,sid,e)
+      return
+     }
     }
    const selected=context.value?.composer_files||[]
    if(files.length&&!selected.length)await handoff(files.map(file_id=>({file_id})))
