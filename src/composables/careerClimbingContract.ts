@@ -5,7 +5,7 @@ export function personalClimbLayout(role:string, value:PersonalPositioning|null,
   if(!role)return {nodes:[],ropes:[]}
   const nodes=[
     {id:'personal-start',title:'本人经历',salaryRange:'当前起点',x:125,y:560},
-    {id:'personal-next',title:value?.next_action.kind==='practice'?'动手试一次':'先弄清一件事',salaryRange:'优先下一步',x:260,y:340},
+    ...(!value||value.next_action?[{id:'personal-next',title:value?.next_action?.kind==='practice'?'动手试一次':'先弄清一件事',salaryRange:'优先下一步',x:260,y:340}]:[]),
     {id:'personal-target',title:role,salaryRange:'想探索的方向',x:150,y:125},
   ].map(n=>({...n,level:'evidence' as const,lineId:'backend'}))
   const labels=value?.connections.length?['经历联系','关键问题']:['本人资料','方向线索']

@@ -31,7 +31,7 @@ export type PersonalPositioning = {
   role:string; starting_point:string
   connections:{text:string;evidence_ids:string[]}[]
   uncertainties:{kind:'needs_detail'|'not_done'|'unknown';text:string;evidence_ids:string[]}[]
-  next_action:{kind:'clarify_experience'|'clarify_question'|'practice';text:string;reason:string;evidence_ids:string[]}
+  next_action:{kind:'clarify_experience'|'clarify_question'|'practice';text:string;reason:string;evidence_ids:string[]}|null
   evidence:{id:string;label:string;quote:string;kind:string}[]
 }
 export type AnalysisTurn = {turn_id:string;run_id:string;request_key?:string;round_id:string|null;message:string;status:string;stale:boolean;content_status?:'current'|'legacy';confirmed_round_id:string|null;market_reference?:{analysis_id:string;role:string;region:string}|null;result:ExplorationAnalysis|null;created_at:string}

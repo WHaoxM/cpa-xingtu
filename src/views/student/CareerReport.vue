@@ -59,12 +59,12 @@ const personalQuestion=computed(()=>{
   const question=climb.latest?.result?.question
   if(!question)return ''
   const value=climb.positioning
-  const alreadyShown=value?[value.starting_point,value.next_action.text,...value.connections.map(item=>item.text),...value.uncertainties.map(item=>item.text)]:[]
+  const alreadyShown=value?[value.starting_point,...(value.next_action?[value.next_action.text]:[]),...value.connections.map(item=>item.text),...value.uncertainties.map(item=>item.text)]:[]
   return alreadyShown.some(text=>text.trim()===question.trim())?'':question
 })
 function wallReadingTarget(id:string){
   if(id==='personal-start')return climb.positioning?'career-personal-start':'career-path-evidence'
-  if(id==='personal-next')return climb.positioning?'career-personal-next':'career-path-position'
+  if(id==='personal-next')return climb.positioning?.next_action?'career-personal-next':'career-path-position'
   return 'career-path-direction'
 }
 function focusPathPart(id:string){
@@ -73,7 +73,7 @@ function focusPathPart(id:string){
   target?.focus({preventScroll:true})
 }
 function respondToNextStep(){
-  if(climb.positioning?.next_action.kind==='practice'){climb.discuss();return}
+  if(climb.positioning?.next_action?.kind==='practice'){climb.discuss();return}
   focusPathPart('career-path-response')
   document.querySelector<HTMLTextAreaElement>('#career-path-response textarea')?.focus({preventScroll:true})
 }
@@ -1871,7 +1871,7 @@ onBeforeUnmount(() => {
             <div class="cw-legend-item"><span class="cw-legend-dot cw-legend-dot--mastered"></span><span>已掌握</span></div>
             <div class="cw-legend-item"><span class="cw-legend-dot cw-legend-dot--unmastered"></span><span>未掌握</span></div>
           </div>
-          <div v-else class="cw-legend-overlay cw-legend-personal"><span>从经历 → 下一步 → 目标方向</span><small>路线表达探索顺序，不代表职级或距离。</small><small v-if="climb.promotionState==='ready'">右侧为目录晋升参考，不代表本人职级。</small><small v-else-if="climb.selected">{{ climb.promotionState==='loading' ? '正在读取晋升参考…' : climb.promotionState==='unavailable' ? '晋升参考暂时无法读取。' : '现有目录暂未提供此方向的晋升链。' }}</small></div>
+          <div v-else class="cw-legend-overlay cw-legend-personal"><span>{{ climb.positioning && !climb.positioning.next_action ? '从经历 → 目标方向' : '从经历 → 下一步 → 目标方向' }}</span><small>路线表达探索顺序，不代表职级或距离。</small><small v-if="climb.promotionState==='ready'">右侧为目录晋升参考，不代表本人职级。</small><small v-else-if="climb.selected">{{ climb.promotionState==='loading' ? '正在读取晋升参考…' : climb.promotionState==='unavailable' ? '晋升参考暂时无法读取。' : '现有目录暂未提供此方向的晋升链。' }}</small></div>
           <div v-if="isRealPath && hasClimbTarget && wallNoteOpen" class="cw-personal-note" role="status">
             <button class="cw-sp-close" aria-label="关闭路线说明" @click="wallNoteOpen=false"><Icon icon="lucide:x" :width="16" /></button>
             <strong>{{ selectedPathNode.startsWith('reference-') ? climbLayout.nodes.find(n=>n.id===selectedPathNode)?.title : selectedPathNode==='personal-target' ? climb.role : selectedPathNode==='personal-next' ? '先做的一件事' : '从已有经历开始' }}</strong>
@@ -2167,7 +2167,7 @@ onBeforeUnmount(() => {
     <!-- ══ FOOTER ══ -->
     <footer v-if="!hasArtifactQuery || artifactReady" class="cr-footer">
       <div class="cr-footer__meta">
-      <span class="cr-footer-source">{{ isRealPath ? '本人确认经历 · 方向探索解读，不代表职级认证' : artifactReady ? '数据来源：Agent 对话演示产物' : '数据来源：简历解析 + 岗位模型匹配' }}</span>
+      <span class="cr-footer-source">{{ isRealPath ? '本人资料与自述 · 方向探索解读，不代表职级认证' : artifactReady ? '数据来源：Agent 对话演示产物' : '数据来源：简历解析 + 岗位模型匹配' }}</span>
       <span v-if="activeMode === 'report'" class="cr-footer-wc">字数：{{ wordCount }}</span>
       <span v-if="!isRealPath" class="cr-footer-time">{{ new Date().toLocaleDateString('zh-CN') }}</span>
       </div>

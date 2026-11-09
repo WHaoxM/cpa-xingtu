@@ -118,7 +118,7 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
           <p v-if="t.stale" class="companion-warning">这是当时的讨论，不再代表当前方向或最新资料。</p>
           <div class="companion-reply">{{ t.result.reply }}</div>
           <p v-if="t.market_reference" class="market-reference">参考了 {{ t.market_reference.role }} · {{ t.market_reference.region }} 的市场分析</p>
-          <div v-if="t.result.comparisons.length" class="companion-comparison"><section v-for="c in t.result.comparisons" :key="c.role"><h3>{{ c.role }}</h3><p>{{ c.connection }}</p><small>还需了解：{{ c.unknown }}</small></section></div>
+          <div v-if="t.result.comparisons.length" class="companion-comparison"><section v-for="c in t.result.comparisons" :key="c.role"><h3>{{ c.role }}</h3><p v-if="c.connection">{{ c.connection }}</p><small v-if="c.unknown">还需了解：{{ c.unknown }}</small></section></div>
           <p v-if="t.result.question&&!t.stale" class="companion-question"><Icon icon="lucide:message-circle-question" :width="18"/>{{ t.result.question }}</p>
           <details v-if="t!==latest&&t.result.proposal"><summary>查看当时的尝试建议</summary><p>{{ t.result.proposal.question }}</p></details>
         </template>
