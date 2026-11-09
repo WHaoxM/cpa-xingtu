@@ -5,16 +5,18 @@ import {useUserStore} from '@/stores/user'
 import {sendExplorationAnalysis,readExploration,confirmExplorationProposal,
   type Exploration,type TrialSelection} from '@/api/careerExploration'
 import {useAgentTaskStore} from '@/stores/agentTask'
+import {httpGet} from '@/api/adapters/httpAdapter'
 
-const props=defineProps<{record:Exploration;roundId?:string;disabled?:boolean;unifiedTask?:boolean}>()
+const props=defineProps<{record:Exploration;roundId?:string;disabled?:boolean;unifiedTask?:boolean;marketAnalysisId?:string}>()
 const task=props.unifiedTask?useAgentTaskStore():null
 const emit=defineEmits<{updated:[value:Exploration];confirmed:[value:Exploration]}>()
 const user=useUserStore(),message=ref(''),error=ref(''),sending=ref(false),pollError=ref('')
 const reason=ref(''),question=ref(''),hours=ref('')
+const market=ref<{analysis_id:string;role:string;region:string}|null>(null),includeMarket=ref(false)
 const end=ref<HTMLElement|null>(null)
 const root=ref<HTMLElement|null>(null)
 let live=true,epoch=0,timer:ReturnType<typeof setTimeout>|undefined,pollOwner:number|null=null
-let pending:{key:string;payload:{message:string;expected_revision:number;round_id?:string}}|null=null
+let pending:{key:string;payload:{message:string;expected_revision:number;round_id?:string;market_analysis_id?:string}}|null=null
 const turns=computed(()=>(props.record.analysis_turns||[]).filter(t=>props.roundId?t.round_id===props.roundId||t.confirmed_round_id===props.roundId:t.round_id===null&&!t.confirmed_round_id))
 const latest=computed(()=>turns.value[turns.value.length-1])
 // A new run does not hide the last usable result until it actually succeeds.
@@ -45,7 +47,7 @@ async function send(text?:string){
   const content=(text??message.value).trim();if(!content)return
   const e=epoch,id=props.record.exploration_id;sending.value=true;error.value=''
   if(pending&&pending.payload.message!==content){error.value='上次提交结果尚未核对，请先核对或重试原消息。';sending.value=false;return}
-  if(!pending)pending={key:crypto.randomUUID(),payload:{message:content,expected_revision:props.record.revision,...(props.roundId?{round_id:props.roundId}:{})}}
+  if(!pending)pending={key:crypto.randomUUID(),payload:{message:content,expected_revision:props.record.revision,...(props.roundId?{round_id:props.roundId}:{}),...(includeMarket.value&&market.value?{market_analysis_id:market.value.analysis_id}:{})}}
   try{
     const response=await sendExplorationAnalysis(id,pending.payload,pending.key)
     if(!live||e!==epoch)return
@@ -93,6 +95,15 @@ watch(()=>proposalTurn.value?.turn_id,()=>{const p=proposalTurn.value?.result?.p
 watch(()=>latest.value?.turn_id+':'+!!latest.value?.result,async(value,old)=>{if(!latest.value?.result||!old)return;await nextTick();if(live)root.value?.querySelector('.discussion-turn:last-child .companion-reply')?.scrollIntoView({block:'start',behavior:'auto'})})
 watch([()=>user.currentUser?.id,()=>props.record.exploration_id,()=>props.roundId],()=>{epoch++;stop();pending=null;message.value='';error.value='';sending.value=false;void poll()})
 watch(()=>active.value?.run_id,(id,old)=>{if(id&&id!==old)void poll();if(!id)stop()},{immediate:true})
+watch(()=>props.marketAnalysisId,async id=>{
+  market.value=null;includeMarket.value=false
+  if(!id)return
+  const requested=id
+  try{
+    const response=await httpGet<{analysis_id:string;role:string;region:string}>(`/api/career/market-analyses/${encodeURIComponent(id)}`)
+    if(live&&props.marketAnalysisId===requested&&response.data){market.value=response.data;includeMarket.value=true}
+  }catch{if(live&&props.marketAnalysisId===requested)error.value='这份市场分析暂时不可用，你仍可以继续探索。'}
+},{immediate:true})
 onBeforeUnmount(()=>{live=false;epoch++;stop()})
 </script>
 
@@ -106,6 +117,7 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
         <template v-if="t.result">
           <p v-if="t.stale" class="companion-warning">这是当时的讨论，不再代表当前方向或最新资料。</p>
           <div class="companion-reply">{{ t.result.reply }}</div>
+          <p v-if="t.market_reference" class="market-reference">参考了 {{ t.market_reference.role }} · {{ t.market_reference.region }} 的市场分析</p>
           <div v-if="t.result.comparisons.length" class="companion-comparison"><section v-for="c in t.result.comparisons" :key="c.role"><h3>{{ c.role }}</h3><p>{{ c.connection }}</p><small>还需了解：{{ c.unknown }}</small></section></div>
           <p v-if="t.result.question&&!t.stale" class="companion-question"><Icon icon="lucide:message-circle-question" :width="18"/>{{ t.result.question }}</p>
           <details v-if="t!==latest&&t.result.proposal"><summary>查看当时的尝试建议</summary><p>{{ t.result.proposal.question }}</p></details>
@@ -127,6 +139,7 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
       <button class="companion-primary" :disabled="blocked||proposalChanged||!reason.trim()" type="submit">确认这份安排，去实践</button>
     </form>
     <form class="companion-input" @submit.prevent="send()">
+      <label v-if="market" class="market-choice"><input v-model="includeMarket" type="checkbox" :disabled="sending||!!pending"/>参考 {{ market.role }} · {{ market.region }} 的市场分析</label>
       <label for="exploration-thought">{{ latest?.result?.question?'我的回答或补充':'你想了解的问题' }}</label>
       <textarea id="exploration-thought" v-model="message" maxlength="2000" rows="3" :placeholder="roundId?'实际做了什么、哪里卡住，或有什么喜欢与不喜欢的地方？':'例如：我喜欢做页面，也写过一些查询，但不知道更愿意把哪件事做下去。'"/>
       <div><button class="companion-primary" :disabled="blocked||(!message.trim()&&!pending)" type="submit">{{ pending?'核对并重试原消息':displayedTurns.length?'再次生成':'生成探索分析' }}<Icon icon="lucide:arrow-right" :width="16"/></button><button v-if="latest?.result?.question&&!active" type="button" :disabled="blocked" @click="send('暂时不确定，请保留这个未知，先帮我看看还能怎么了解。')">暂时不确定</button></div>
@@ -139,4 +152,7 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
 
 <style scoped>
 .companion{padding:26px 0 14px;border-top:1px solid #d4c5b2;color:var(--text-100);font-size:14px;line-height:1.85}.companion-heading{display:flex;gap:12px;align-items:flex-start;color:var(--primary-100)}h2,h3{font-family:var(--font-title);font-weight:500;margin:0 0 8px}.companion-heading h2{font-size:23px}.companion-heading p{color:var(--text-300);font-size:13px;margin:0}.discussion-turn{padding:22px 0;border-bottom:1px solid #dfd3c1}.student-voice{border-left:2px solid #ba9464;padding:8px 14px;background:#ede4d780;white-space:pre-wrap;overflow-wrap:anywhere}.student-voice span{display:block;font-size:11px;color:var(--text-300)}.companion-reply{white-space:pre-wrap;overflow-wrap:anywhere;margin:18px 0}.companion-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin:18px 0}.companion-comparison section{border-top:2px solid #bba17d;padding-top:12px}.companion-comparison h3{font-size:19px}.companion-comparison small{color:var(--text-300)}.companion-question{display:flex;align-items:flex-start;gap:10px;background:#efe7d6;padding:15px 18px;border-radius:3px;font-weight:500}.companion-question svg{flex-shrink:0;margin-top:4px}.companion-input{margin-top:24px;display:grid;gap:10px}.companion-input>div{display:flex;gap:16px;align-items:center;flex-wrap:wrap}label{display:grid;gap:8px;font-size:13px}input,textarea{box-sizing:border-box;width:100%;font:inherit;padding:12px;color:inherit;background:#faf8f1;border:1px solid #d4c5b2;border-radius:4px;resize:vertical}button{font:inherit;min-height:44px;border:0;background:transparent;color:var(--primary-100);cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.companion-primary,.companion-secondary{display:inline-flex;align-items:center;justify-content:center;gap:10px;padding:10px 18px;background:var(--primary-100);color:#fff;border-radius:3px}.companion-secondary{background:#e9dfcf;color:var(--text-100)}.trial-proposal{margin-top:24px;padding:24px;border:1px solid #c7b493;background:#fffc;display:grid;gap:16px}.proposal-label{font-size:12px;color:var(--primary-100)}.trial-proposal ol{padding-left:22px;margin:0}.trial-proposal li{padding:8px 0}.trial-proposal p{margin:4px 0}.companion-warning{padding:12px 16px;background:#f2e4ce;color:#7e481d;border-left:2px solid #b58645;overflow-wrap:anywhere}.companion-progress{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:18px 0;color:var(--primary-100)}.companion-progress small{flex-basis:100%;color:var(--text-300)}.working-dot{width:7px;height:7px;border-radius:100%;background:currentColor;animation:breathe 1.4s ease-in-out infinite}.companion :deep(.evidence-summary){background:#f4eee3;border-color:#d8c8ad;border-radius:3px;color:var(--text-200)}.companion :is(button,input,textarea,summary):focus-visible{outline:2px solid var(--primary-100);outline-offset:3px}@keyframes breathe{50%{opacity:.3}}@media(prefers-reduced-motion:reduce){.working-dot{animation:none}}@media(max-width:600px){.companion-comparison{grid-template-columns:1fr}.trial-proposal{padding:16px}input,textarea{font-size:16px}.companion-heading h2{font-size:21px}}
+</style>
+<style scoped>
+.market-choice{display:flex;align-items:center;gap:8px}.market-choice input{width:auto;flex:none}.market-reference{font-size:12px;color:var(--text-300)}
 </style>

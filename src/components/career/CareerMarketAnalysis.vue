@@ -2,11 +2,13 @@
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {Icon} from '@iconify/vue'
 import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
+import {renderMarkdown} from '@/utils/markdown'
 
 type Source = {title:string;url:string;published_at?:string|null;retrieved_at?:string|null}
 type Item = {analysis_id:string;question:string;status:string;result:{analysis:string;sources:Source[]}|null}
 type View = {latest:Item|null;latest_result:Item|null}
 const props=defineProps<{role:string;region:string}>()
+const emit=defineEmits<{explore:[analysisId:string]}>()
 const question=ref(''),view=ref<View|null>(null),sending=ref(false),error=ref('')
 const active=computed(()=>view.value?.latest?.status==='generating')
 const unfinished=computed(()=>!!view.value?.latest&&!active.value&&view.value.latest.status!=='completed')
@@ -51,11 +53,12 @@ onBeforeUnmount(()=>{alive=false;generation++;stop()})
     <p class="market-context">{{ role }} · {{ region }}</p>
     <article v-if="view?.latest_result?.result" class="market-result">
       <p class="market-question">{{ view.latest_result.question }}</p>
-      <div class="market-answer">{{ view.latest_result.result.analysis }}</div>
+      <div class="market-answer" v-html="renderMarkdown(view.latest_result.result.analysis)"/>
       <div v-if="view.latest_result.result.sources.length" class="market-sources">
         <h3>参考来源</h3>
         <a v-for="source in view.latest_result.result.sources" :key="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title }}<span v-if="source.published_at"> · {{ source.published_at.slice(0,10) }}</span></a>
       </div>
+      <button type="button" class="market-explore" @click="emit('explore',view.latest_result.analysis_id)">在职业探索中使用这份分析</button>
     </article>
     <p v-if="active" role="status" class="market-status">正在生成分析…</p>
     <p v-else-if="unfinished" role="status" class="market-status">本次分析未完成，请稍后重试。</p>
@@ -70,4 +73,5 @@ onBeforeUnmount(()=>{alive=false;generation++;stop()})
 
 <style scoped>
 .market-analysis{padding:20px 0;border-top:1px solid #ded4c6;color:var(--text-100);font-size:14px;line-height:1.7}.market-heading{display:flex;align-items:center;gap:8px;color:var(--primary-100)}.market-heading h2{font-size:16px;margin:0;font-weight:600}.market-context{color:var(--text-300);margin:6px 0 14px}.market-result{padding:14px 0}.market-question{font-weight:600;margin:0 0 12px}.market-answer{white-space:pre-wrap;overflow-wrap:anywhere}.market-sources{border-top:1px solid #ded4c6;margin-top:18px;padding-top:12px}.market-sources h3{font-size:13px;margin:0 0 8px}.market-sources a{display:block;color:var(--primary-100);overflow-wrap:anywhere;margin:6px 0}.market-sources span,.market-status{font-size:12px;color:var(--text-300)}form{display:grid;gap:8px}label{font-size:13px}textarea{box-sizing:border-box;width:100%;font:inherit;padding:10px;background:#faf8f1;border:1px solid #d4c5b2;border-radius:4px;resize:vertical;color:inherit}form button{justify-self:start;display:flex;gap:8px;align-items:center;border:0;border-radius:4px;background:var(--primary-100);color:white;padding:9px 14px;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.market-retry{background:none;border:0;color:var(--primary-100);cursor:pointer}
+.market-explore{display:block;margin-top:16px;border:0;background:none;padding:0;color:var(--primary-100);font:inherit;text-align:left;cursor:pointer}
 </style>

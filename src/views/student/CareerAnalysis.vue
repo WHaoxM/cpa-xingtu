@@ -217,7 +217,7 @@ const overviewDetail=ref<CareerInsight|null>(null),overviewDetailError=ref(''),o
 const overviewSkills=computed(()=>careerOverviewSkills(overviewDetail.value?.core_skills))
 let overviewLive=true,overviewFlight=0,detailFlight=0,overviewReady=false
 const returnOverviewRole=ref('')
-function openExploration(){returnOverviewRole.value=selectedJob.value?.jobName||roleSearch.value;void router.push({query:{view:'exploration',...(returnOverviewRole.value?{role:returnOverviewRole.value}:{})}})}
+function openExploration(marketAnalysisId?:string){returnOverviewRole.value=selectedJob.value?.jobName||roleSearch.value;void router.push({query:{view:'exploration',...(returnOverviewRole.value?{role:returnOverviewRole.value}:{}),...(marketAnalysisId?{market_analysis_id:marketAnalysisId}:{})}})}
 function closeExploration(){const role=returnOverviewRole.value||(typeof route.query.role==='string'?route.query.role:'');void router.replace({query:role?{role}:{}})}
 function setOverviewPage(page:number){
   overviewPage.value=Math.max(0,Math.min(page,overviewPages.value-1))
@@ -1920,7 +1920,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="da-header__right">
-        <button v-if="isRealOverview" class="da-back overview-trial-entry" @click="openExploration"><Icon icon="lucide:compass" :width="15"/><span>探索与实践</span></button>
+        <button v-if="isRealOverview" class="da-back overview-trial-entry" @click="openExploration()"><Icon icon="lucide:compass" :width="15"/><span>探索与实践</span></button>
         <UserInfoBar />
       </div>
     </header>
@@ -2114,9 +2114,9 @@ onBeforeUnmount(() => {
         </div>
         <div v-else-if="isRealOverview" class="da-right-content overview-live-detail">
           <template v-if="hasSelectedJob"><section class="da-section"><div class="da-section__title"><Icon icon="lucide:briefcase" :width="14"/>{{ selectedJobLabel }}</div><p class="overview-muted">来自职业方向目录，不是当前招聘公告，也不是你的胜任结论。</p><p v-if="overviewDetailLoading" role="status">正在读取这项方向资料…</p><p v-else-if="overviewDetailError" role="alert">{{ overviewDetailError }} <button class="da-back" @click="loadOverviewDetail(selectedJobLabel)">重试</button></p><template v-else><h3>目录列出的技能线索</h3><div class="overview-skill-tags"><span v-for="skill in overviewSkills" :key="skill">{{ skill }}</span></div><p v-if="!overviewSkills.length" class="overview-muted">暂未列出技能依据，不补造要求。</p></template></section>
-          <CareerMarketAnalysis :role="selectedJobLabel" :region="selectedProvince || '全国'" />
+          <CareerMarketAnalysis :role="selectedJobLabel" :region="selectedProvince || '全国'" @explore="openExploration" />
           <section class="da-section"><button class="da-link-btn" @click="goToCareerCenter"><Icon icon="lucide:cpu" :width="14"/>查看「{{ selectedJobLabel }}」能力图谱</button></section>
-          <section class="da-section"><button class="da-link-btn" @click="openExploration"><Icon icon="lucide:compass" :width="14"/>把这个方向变成一次尝试</button><p class="overview-muted">先试一件小事，再看看自己是否愿意继续。</p></section></template>
+          <section class="da-section"><button class="da-link-btn" @click="openExploration()"><Icon icon="lucide:compass" :width="14"/>把这个方向变成一次尝试</button><p class="overview-muted">先试一件小事，再看看自己是否愿意继续。</p></section></template>
           <div v-else class="da-right-empty"><Icon icon="lucide:mouse-pointer-click" :width="36"/><span class="da-right-empty__badge">第 1 步</span><p class="da-right-empty__title">先从气泡图选择方向</p><p class="da-right-empty__desc">看看目录列出了什么，再决定要不要亲自试试。</p></div>
         </div>
         <Transition v-else :css="false" mode="out-in" @enter="onRightEnter" @leave="onRightLeave">

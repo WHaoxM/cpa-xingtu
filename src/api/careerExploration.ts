@@ -34,7 +34,7 @@ export type PersonalPositioning = {
   next_action:{kind:'clarify_experience'|'clarify_question'|'practice';text:string;reason:string;evidence_ids:string[]}
   evidence:{id:string;label:string;quote:string;kind:string}[]
 }
-export type AnalysisTurn = {turn_id:string;run_id:string;request_key?:string;round_id:string|null;message:string;status:string;stale:boolean;content_status?:'current'|'legacy';confirmed_round_id:string|null;result:ExplorationAnalysis|null;created_at:string}
+export type AnalysisTurn = {turn_id:string;run_id:string;request_key?:string;round_id:string|null;message:string;status:string;stale:boolean;content_status?:'current'|'legacy';confirmed_round_id:string|null;market_reference?:{analysis_id:string;role:string;region:string}|null;result:ExplorationAnalysis|null;created_at:string}
 export type AnalysisEvents = {events:{event_seq:number;event_type:string;payload:Record<string,unknown>}[];next_after_seq?:number;last_event_seq?:number;has_more?:boolean;dispatch_status?:string}
 export type ExplorationListItem = {exploration_id:string;revision:number;draft:Exploration['draft'];created_at:string;updated_at:string;source_status?:string;analysis_available?:boolean;latest_analysis?:{status:string;stale:boolean;positioning:PersonalPositioning|null}|null}
 const root = '/api/career/explorations'
@@ -49,7 +49,7 @@ export const reviewExploration = (id:string,rid:string,expected_revision:number,
 export const decideExploration = (id:string,rid:string,expected_revision:number,choice:string,reason:string) => httpSend<Exploration>('PUT',`${item(id)}/rounds/${encodeURIComponent(rid)}/decision`,{expected_revision,choice,reason})
 export const connectExplorationSession = (id:string) => httpPost<Exploration>(`${item(id)}/session`,{})
 export const restartUnplannedRound = (id:string,rid:string,expected_revision:number) => httpPost<Exploration>(`${item(id)}/rounds/${encodeURIComponent(rid)}/restart`,{expected_revision})
-export const sendExplorationAnalysis = (id:string,payload:{message:string;expected_revision:number;round_id?:string},key:string) =>
+export const sendExplorationAnalysis = (id:string,payload:{message:string;expected_revision:number;round_id?:string;market_analysis_id?:string},key:string) =>
   httpSend<Exploration>('POST',`${item(id)}/analysis-turns`,payload,undefined,{'Idempotency-Key':key})
 export const readAnalysisEvents = (runId:string,after_seq:number) => httpGet<AnalysisEvents>(`/api/agent/runs/${encodeURIComponent(runId)}/events`,{after_seq,limit:100})
 export const confirmExplorationProposal = (id:string,proposal_id:string,expected_revision:number,selection:TrialSelection) =>

@@ -72,7 +72,14 @@ async function act(label:string,fn:()=>Promise<{data?:Exploration}>,restore=fals
 async function create(){
   if(error.value||loading.value)return
   await act('创建探索',()=>createExploration(createKey,interest.value),true)
-  if(record.value&&!error.value){createKey=crypto.randomUUID();await router.replace({query:{exploration_id:record.value.exploration_id,...(typeof route.query.role==='string'?{role:route.query.role}:{})}})}
+  if(record.value&&!error.value){
+    const chosen=typeof route.query.role==='string'?route.query.role:''
+    const exact=record.value.sources.candidates.find(c=>c.role_name===chosen)
+    if(exact){const current=record.value;preview.value=exact.role_name;await act('带入方向',()=>patchExploration(current.exploration_id,{expected_revision:current.revision,compared_roles:[exact.role_name]}))}
+    else if(chosen){search.value=chosen;notice.value='请从探索目录中选择想比较的具体方向。'}
+    if(!record.value||error.value)return
+    createKey=crypto.randomUUID();await router.replace({query:{exploration_id:record.value.exploration_id,...(chosen?{role:chosen}:{}),...(typeof route.query.market_analysis_id==='string'?{market_analysis_id:route.query.market_analysis_id}:{})}})
+  }
 }
 function saveDraft(){const r=record.value;if(!r)return;void act('保存草稿',()=>patchExploration(r.exploration_id,{expected_revision:r.revision,selection_draft:selection.value,...(interest.value.trim()?{interest:interest.value}:{})}))}
 function toggleComparison(candidate:DirectionCandidate){
@@ -154,7 +161,7 @@ onBeforeUnmount(()=>{live=false;epoch++;flight++})
               <p v-else class="paper-empty">先在学习中心记录成果，再通过下方“和助手继续这次探索”讨论实际尝试和卡点。没有做完也可以回来聊；平台不会替你补出练习经历。</p>
               <section v-if="currentRound.decision" ref="decisionPanel" class="student-decision"><span class="eyebrow">这是我自己的阶段决定</span><h3>{{ choiceLabels[currentRound.decision.choice] }}</h3><p>{{ currentRound.decision.reason }}</p><small>{{ date(currentRound.decision.created_at) }}</small><button v-if="currentRound.round_id===latestRound?.round_id" class="da-link-btn" @click="nextRound">带着这个决定开始下一轮</button></section>
             </template>
-            <ExplorationCompanion :unified-task="taskCompanionEnabled" :key="`${record.exploration_id}:${newRound?'new':currentRound?.round_id||'draft'}`" :record="record" :round-id="newRound?undefined:currentRound?.round_id" :disabled="!!busy||reconcile||!compared.length||!!currentRound?.decision&&!newRound" @updated="value=>accept(value)" @confirmed="confirmedPlan"/>
+            <ExplorationCompanion :unified-task="taskCompanionEnabled" :key="`${record.exploration_id}:${newRound?'new':currentRound?.round_id||'draft'}`" :record="record" :market-analysis-id="typeof route.query.market_analysis_id==='string'?route.query.market_analysis_id:undefined" :round-id="newRound?undefined:currentRound?.round_id" :disabled="!!busy||reconcile||!compared.length||!!currentRound?.decision&&!newRound" @updated="value=>accept(value)" @confirmed="confirmedPlan"/>
           </section>
         </template>
       </main>
