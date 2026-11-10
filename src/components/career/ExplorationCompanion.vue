@@ -22,7 +22,7 @@ const turns=computed(()=>(props.record.analysis_turns||[]).filter(t=>props.round
 const latest=computed(()=>turns.value[turns.value.length-1])
 // A new run does not hide the last usable result until it actually succeeds.
 const displayedTurns=computed(()=>{const result=[...turns.value].reverse().find(t=>t.status==='completed'&&t.result);return result?[result]:[]})
-const unsettled=computed(()=>(props.record.analysis_turns||[]).find(t=>!['completed','failed','cancelled','partial'].includes(t.status)))
+const unsettled=computed(()=>(props.record.analysis_turns||[]).find(t=>!['completed','failed','cancelled','partial','needs_reconciliation'].includes(t.status)))
 const active=computed(()=>unsettled.value&&['queued','planning','planned','running','steps_completed','finalizing','pause_requested','cancel_requested'].includes(unsettled.value.status)?unsettled.value:undefined)
 const waiting=computed(()=>unsettled.value&&!active.value?unsettled.value:undefined)
 const proposalTurn=computed(()=>latest.value?.result?.proposal&&!latest.value.stale&&!latest.value.confirmed_round_id?latest.value:null)
@@ -128,7 +128,7 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
     </div>
     <div v-if="active" class="companion-progress" role="status"><span class="working-dot"/>正在生成分析…<small v-if="pollError">{{ pollError }}</small><button v-if="pollError" type="button" @click="poll">重新读取</button></div>
     <p v-else-if="waiting" class="companion-warning" role="status">{{ waiting.status==='waiting_input'?'这次分析需要你补充信息。':waiting.status==='waiting_authorization'?'这次分析等待授权。':waiting.status==='paused'?'这次分析已暂停。':'这次分析的状态需要核对。' }}<button type="button" @click="reconcile">重新读取</button></p>
-    <p v-else-if="latest?.status==='partial'" class="companion-warning" role="status">这次分析尚未完整完成，可以调整问题后再次生成。</p>
+    <p v-else-if="latest?.status==='partial'||latest?.status==='needs_reconciliation'" class="companion-warning" role="status">这次分析尚未完整完成，可以调整问题后再次生成。</p>
     <p v-else-if="latest && (latest.status==='failed'||latest.status==='cancelled')" class="companion-warning" role="status">本次分析未完成，请重新输入问题后重试。</p>
     <form v-if="proposalTurn?.result?.proposal" class="trial-proposal" @submit.prevent="confirm">
       <span class="proposal-label">待我确认 · 还不是已保存计划</span><h3>{{ proposalTurn.result.proposal.selected_role }} · 做一次小尝试</h3>
