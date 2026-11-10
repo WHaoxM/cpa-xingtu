@@ -6,6 +6,7 @@ import {sendExplorationAnalysis,readExploration,confirmExplorationProposal,
   type Exploration,type TrialSelection} from '@/api/careerExploration'
 import {useAgentTaskStore} from '@/stores/agentTask'
 import {httpGet} from '@/api/adapters/httpAdapter'
+import {renderMarkdown} from '@/utils/markdown'
 
 const props=defineProps<{record:Exploration;roundId?:string;disabled?:boolean;unifiedTask?:boolean;marketAnalysisId?:string}>()
 const task=props.unifiedTask?useAgentTaskStore():null
@@ -116,7 +117,7 @@ onBeforeUnmount(()=>{live=false;epoch++;stop()})
         <p class="student-voice"><span>你的问题</span>{{ t.message }}</p>
         <template v-if="t.result">
           <p v-if="t.stale" class="companion-warning">这是当时的讨论，不再代表当前方向或最新资料。</p>
-          <div class="companion-reply">{{ t.result.reply }}</div>
+          <div class="companion-reply" v-html="renderMarkdown(t.result.reply)"/>
           <p v-if="t.market_reference" class="market-reference">参考了 {{ t.market_reference.role }} · {{ t.market_reference.region }} 的市场分析</p>
           <div v-if="t.result.comparisons.length" class="companion-comparison"><section v-for="c in t.result.comparisons" :key="c.role"><h3>{{ c.role }}</h3><p v-if="c.connection">{{ c.connection }}</p><small v-if="c.unknown">还需了解：{{ c.unknown }}</small></section></div>
           <p v-if="t.result.question&&!t.stale" class="companion-question"><Icon icon="lucide:message-circle-question" :width="18"/>{{ t.result.question }}</p>
