@@ -3,7 +3,10 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, toRef } from 'vue'
 import {storeToRefs} from 'pinia'
 import {useAgentTaskStore} from '@/stores/agentTask'
-import {taskCompanionEnabled} from '@/composables/taskCompanionFeature'
+import {taskCompanionEnabled,unifiedConversationEnabled} from '@/composables/taskCompanionFeature'
+import AgentStreamAnswer from '@/components/agent/AgentStreamAnswer.vue'
+import RunInteractionCard from '@/components/agent/RunInteractionCard.vue'
+import ConversationQueue from '@/components/agent/ConversationQueue.vue'
 import { useRouter, useRoute } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { Attachments, FilesCard, Bubble, Conversations, Prompts, Thinking, Welcome, XSender } from 'vue-element-plus-x'
@@ -26,7 +29,6 @@ import MessagePartsRenderer from '@/components/agent/MessagePartsRenderer.vue'
 import AgentMark from '@/components/agent/AgentMark.vue'
 import TaskNextActions from '@/components/agent/TaskNextActions.vue'
 import AgentRunConversationCard from '@/components/agent/AgentRunConversationCard.vue'
-import AgentAmbientFlow from '@/components/agent/AgentAmbientFlow.vue'
 import ExpertDirectory from '@/components/agent/ExpertDirectory.vue'
 import { workspaceExperts, type WorkspaceExpert } from '@/components/agent/expertCatalog'
 
@@ -104,6 +106,11 @@ function taskRunIdForMessage(message: AIMessage): string {
 function shouldShowTaskRunCard(message: AIMessage): boolean {
   const runId = taskRunIdForMessage(message)
   if (!runId) return false
+  const run = taskRunSnapshotForMessage(message)
+  // A technical turn record is not itself a business task/plan.
+  if (run?.status === 'completed' && !run.current_plan) return false
+  const turn=task.context?.turns?.find(row=>row.run_id===runId)
+  if(turn?.status==='completed'&&turn.has_plan===false)return false
   if (message.id.startsWith('task-reply-')) return true
   if (message.id.startsWith('task-user-')) {
     return !messages.value.some(candidate => candidate.role === 'assistant'
@@ -174,7 +181,7 @@ onMounted(async () => {
     }
     if (taskCompanionEnabled) await task.ensure()
     const requestedMode = route.query.interaction_mode
-    if (requestedMode === 'ask' || requestedMode === 'agent' || requestedMode === 'experts') {
+    if (!unifiedConversationEnabled && (requestedMode === 'ask' || requestedMode === 'agent' || requestedMode === 'experts')) {
       setInteractionMode(requestedMode)
     }
     if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
@@ -195,22 +202,44 @@ watch([() => agentChat.activeSessionId, composerRestoring], ([sid, restoring]) =
 type InteractionMode = 'ask' | 'agent' | 'experts'
 const interactionMode = ref<InteractionMode>('agent')
 const modeOptions: { id: InteractionMode; label: string; tip: string }[] = [
-  { id: 'agent', label: '自动处理', tip: '可使用工作台能力完成任务' },
-  { id: 'ask', label: '直接回答', tip: '适合不需要工具的简单问题' },
-  { id: 'experts', label: '协作处理', tip: '适合需要多视角的复杂任务' },
+  { id: 'agent', label: '自动处理', tip: '按需使用工作台工具，过程与结果可回看' },
+  { id: 'ask', label: '直接回答', tip: '围绕当前问题直接回答' },
+  { id: 'experts', label: '协作处理', tip: '结合专家视角讨论复杂问题' },
 ]
+const currentMode = computed(() => unifiedConversationEnabled?{label:'主对话',tip:'按需回答、提问或使用能力；过程可展开'}:modeOptions.find(option => option.id === interactionMode.value))
 const workspaceView = ref<'chat' | 'experts'>('chat')
 const selectedExpert = ref<WorkspaceExpert | null>(null)
-const canSendAgentFollowup = computed(() => taskCompanionEnabled && interactionMode.value === 'agent'
+const canSendAgentFollowup = computed(() => !unifiedConversationEnabled && taskCompanionEnabled && interactionMode.value === 'agent'
   && !selectedExpert.value && task.canSendFollowup)
-const composerBusy = computed(() => loading.value && !canSendAgentFollowup.value)
+const currentTurnCanStop = computed(()=>unifiedConversationEnabled&&!!task.runControlSnapshot
+  &&['queued','planning','planned','running','steps_completed','finalizing','waiting_input','waiting_authorization','paused','pause_requested'].includes(task.runControlSnapshot.status))
+const composerBusy = computed(() => unifiedConversationEnabled?task.inputAdmissionBusy:loading.value && !canSendAgentFollowup.value)
+// Task admission clears its draft on acknowledgement; keep that short phase
+// locked. Ordinary reply requests clear before awaiting, so their next draft
+// can be edited safely while sending remains guarded by composerBusy.
+const composerReadOnly = computed(() => composerRestoring.value
+  || (unifiedConversationEnabled && task.inputAdmissionBusy)
+  || (!unifiedConversationEnabled && composerBusy.value && interactionMode.value === 'agent'))
+const composerPlaceholder = computed(() => {
+  if (composerRestoring.value) return '正在恢复对话…'
+  if (composerBusy.value) return composerReadOnly.value ? '正在发送，请稍候…' : '可以先写下一条消息…'
+  if(unifiedConversationEnabled){
+    if(task.context?.queue_paused)return '消息处理已暂停，可以先写下想说的内容…'
+    return '发消息，或描述你想完成的事…'
+  }
+  if (canSendAgentFollowup.value) return '继续补充当前任务…'
+  return interactionMode.value === 'ask' ? '直接提问，或添加需要一起看的资料…' : '描述你想完成的任务…'
+})
 const composerMenuOpen = ref(false)
 const composerMenuSection = ref<'main' | 'experts' | 'mode'>('main')
+const modeMenuRef = ref<HTMLDivElement>()
 const expertSearch = ref('')
-const quickExperts = computed(() => workspaceExperts.filter(expert =>
+const capabilityConstraints:Record<string,string>={'career-coach':'career_exploration','resume-editor':'resume_preparation','learning-mentor':'practice_review'}
+const quickExperts = computed(() => workspaceExperts.filter(expert => (!unifiedConversationEnabled||!!capabilityConstraints[expert.id])&&(
   !expertSearch.value.trim() || [expert.name, expert.byline, ...expert.tags]
     .some(value => value.toLocaleLowerCase().includes(expertSearch.value.trim().toLocaleLowerCase()))
-))
+)).map(expert=>unifiedConversationEnabled&&expert.id==='learning-mentor'
+  ?{...expert,name:'实践复盘',byline:'复盘已关联的实践记录'}:expert))
 
 function toggleComposerMenu() {
   composerMenuOpen.value = !composerMenuOpen.value
@@ -219,24 +248,47 @@ function toggleComposerMenu() {
 }
 
 function openModeMenu() {
+  if (loading.value || composerRestoring.value) return
   composerMenuOpen.value = true
   composerMenuSection.value = 'mode'
+  void nextTick(() => modeMenuRef.value?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus())
 }
 
 function closeComposerMenu() {
+  const restoreFocus = composerMenuOpen.value && composerMenuSection.value === 'mode'
   composerMenuOpen.value = false
   composerMenuSection.value = 'main'
+  if (restoreFocus) void nextTick(() => composerInputRef.value?.focus())
+}
+
+function onModeMenuKeydown(event: KeyboardEvent) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const options = Array.from((event.currentTarget as HTMLElement)
+    .querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)'))
+  if (!options.length) return
+  const index = options.indexOf(document.activeElement as HTMLButtonElement)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+    : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length
+  event.preventDefault()
+  options[next]?.focus()
 }
 
 function openExpertDirectory() {
-  if (loading.value) return
+  if (loading.value&&!unifiedConversationEnabled) return
+  if(unifiedConversationEnabled){composerMenuOpen.value=true;composerMenuSection.value='experts';return}
   closeComposerMenu()
   workspaceView.value = 'experts'
   if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
 }
 
 function chooseExpert(expert: WorkspaceExpert, prompt?: string) {
-  if (loading.value) return
+  if ((loading.value&&!unifiedConversationEnabled)||task.inputAdmissionBusy) return
+  if(unifiedConversationEnabled){
+    const constraint=capabilityConstraints[expert.id]
+    if(!constraint)return
+    selectedExpert.value=expert;task.capabilityConstraint=constraint
+    closeComposerMenu();workspaceView.value='chat';return
+  }
   selectedExpert.value = expert
   interactionMode.value = 'experts'
   const draft = inputMessage.value.trim()
@@ -254,11 +306,19 @@ async function summonExpert(expert: WorkspaceExpert, prompt?: string) {
 }
 
 function setInteractionMode(mode: InteractionMode) {
+  if(unifiedConversationEnabled)return
   interactionMode.value = mode
   if (mode !== 'experts') selectedExpert.value = null
 }
 
+function chooseInteractionMode(mode: InteractionMode) {
+  if (loading.value || composerRestoring.value) return
+  setInteractionMode(mode)
+  closeComposerMenu()
+}
+
 function removeSelectedExpert() {
+  task.capabilityConstraint=null
   selectedExpert.value = null
   interactionMode.value = 'agent'
 }
@@ -411,9 +471,12 @@ function onSenderSubmit() {
   if (composerRestoring.value) return
   const text = composerInputRef.value?.getModelValue().text || ''
   if ((!text.trim() && !readyFileIds().length && !pendingTaskRef.value) || composerBusy.value || attachmentsBusy.value) return
+  closeComposerMenu()
   void sendMessage(text)
-  if(!(taskCompanionEnabled&&interactionMode.value==='agent'&&!selectedExpert.value))composerInputRef.value?.clear()
-  inputMessage.value = ''
+  if(!(taskCompanionEnabled&&interactionMode.value==='agent'&&(unifiedConversationEnabled||!selectedExpert.value))){
+    composerInputRef.value?.clear()
+    inputMessage.value = ''
+  }
 }
 
 function onPromptClick(item: { key: string | number }) {
@@ -474,46 +537,9 @@ function buildResumePrefix(): string {
   return `[用户概况] ${parts.join('；')} | 询问：`
 }
 
-function simulateThinking(steps: string[]): Promise<{ duration: number; prose: string }> {
-  return new Promise(resolve => {
-    const prose = formatThinkingProse(steps)
-    if (!prose) {
-      resolve({ duration: 1, prose: '' })
-      return
-    }
-    thinkingStreamText.value = ''
-    isThinking.value = true
-    liveThinkingOpen.value = true
-    thinkingStartTime.value = Date.now()
-    thinkingElapsed.value = 0
-
-    elapsedTimer = setInterval(() => {
-      thinkingElapsed.value = Math.floor((Date.now() - thinkingStartTime.value) / 1000)
-    }, 200)
-
-    // Longer traces stream in larger chunks so deep thinking stays snappy.
-    const baseChunk = prose.length > 600 ? 10 : prose.length > 280 ? 6 : 3
-    let idx = 0
-    const tick = () => {
-      if (idx < prose.length) {
-        const chunk = baseChunk + (Math.random() > 0.7 ? 4 : 0)
-        thinkingStreamText.value += prose.slice(idx, idx + chunk)
-        idx += chunk
-        thinkTimer = setTimeout(tick, 12 + Math.random() * 18) as unknown as ReturnType<typeof setInterval>
-      } else {
-        if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null }
-        thinkingStreamText.value = prose
-        const duration = Math.max(1, Math.round((Date.now() - thinkingStartTime.value) / 1000))
-        thinkingElapsed.value = duration
-        thinkTimer = setTimeout(() => {
-          isThinking.value = false
-          liveThinkingOpen.value = false
-          resolve({ duration, prose })
-        }, 280) as unknown as ReturnType<typeof setInterval>
-      }
-    }
-    tick()
-  })
+function simulateThinking(_steps: string[]): Promise<{ duration: number; prose: string }> {
+  // Demo and HTTP share the same honest rendering policy: never invent reasoning.
+  return Promise.resolve({ duration: 0, prose: '' })
 }
 
 function startProcessingWait() {
@@ -531,26 +557,9 @@ function stopProcessingWait() {
   isProcessing.value = false
 }
 
-function simulateStreaming(msgId: string, fullContent: string): Promise<void> {
-  return new Promise(resolve => {
-    streamingMsgId.value = msgId
-    streamingContent.value = ''
-    let idx = 0
-    const speed = isHttpMode.value ? 12 + Math.random() * 10 : 22 + Math.random() * 18
-
-    streamTimer = setInterval(() => {
-      if (idx < fullContent.length) {
-        const chunkSize = Math.random() > 0.9 ? 4 : (Math.random() > 0.7 ? 2 : 1)
-        streamingContent.value += fullContent.slice(idx, idx + chunkSize)
-        idx += chunkSize
-      } else {
-        if (streamTimer) { clearInterval(streamTimer); streamTimer = null }
-        streamingMsgId.value = null
-        streamingContent.value = ''
-        resolve()
-      }
-    }, speed)
-  })
+function simulateStreaming(_msgId: string, _fullContent: string): Promise<void> {
+  // A complete response is not a token stream. True deltas use the event contract.
+  return Promise.resolve()
 }
 
 function getDisplayContent(msg: AIMessage): string {
@@ -641,13 +650,15 @@ async function sendMessage(
       ? { handoffId: latestActionPlanHandoff.value.handoff_id, action: 'answer' as const }
       : undefined
   )
-  if ((!userMsg && !fileIds.length && !taskRef && !resourceUri) || (loading.value && !canSendAgentFollowup.value) || attachmentsBusy.value) return
+  if ((!userMsg && !fileIds.length && !taskRef && !resourceUri) || (loading.value && !canSendAgentFollowup.value&&!unifiedConversationEnabled) || attachmentsBusy.value) return
 
-  if(taskCompanionEnabled&&interactionMode.value==='agent'&&!selectedExpert.value&&!actionHandoff){
+  if(taskCompanionEnabled&&interactionMode.value==='agent'&&(unifiedConversationEnabled||!selectedExpert.value)&&!actionHandoff){
     try{
       sessionStartError.value=''
       if(taskRef||resourceUri)await task.handoff([taskRef?{task_id:taskRef.task_id}:{uri:resourceUri}])
-      await task.send(userMsg||'请一起看看这份资料',fileIds)
+      const fileOnly = unifiedConversationEnabled && !userMsg && fileIds.length > 0
+        && !taskRef && !resourceUri && !task.planMode && !task.capabilityConstraint
+      await task.send(fileOnly ? '' : userMsg||'请一起看看这份资料',fileIds)
       if(!task.error)pendingTaskRef.value=null
       sessionStartError.value=task.error
       scrollToBottom()
@@ -1005,7 +1016,7 @@ function displayThinkingParas(thinking: string): string[] {
         </div>
         <nav class="ai-rail__nav" aria-label="工作台导航">
           <button type="button" :disabled="loading" :class="{ 'is-active': workspaceView === 'chat' }" @click="workspaceView = 'chat'; closeComposerMenu()"><Icon icon="lucide:message-square" :width="16" />对话</button>
-          <button type="button" :disabled="loading" :class="{ 'is-active': workspaceView === 'experts' }" @click="openExpertDirectory"><Icon icon="lucide:users-round" :width="16" />专家与协作组</button>
+          <button type="button" :disabled="loading&&!unifiedConversationEnabled" :class="{ 'is-active': workspaceView === 'experts' }" @click="openExpertDirectory"><Icon icon="lucide:users-round" :width="16" />{{unifiedConversationEnabled?'可用能力':'专家与协作组'}}</button>
         </nav>
         <span class="ai-rail__section-label">最近任务</span>
         <p v-if="agentChat.sessionListError" class="ai-session-error" role="alert">
@@ -1050,7 +1061,6 @@ function displayThinkingParas(thinking: string): string[] {
       />
 
       <div class="ai-main" :class="{ 'ai-main--empty': workspaceView === 'chat' && isEmptyChat }">
-      <AgentAmbientFlow v-if="workspaceView === 'chat'" />
       <header class="ai-topbar ai-topbar--chat">
         <button type="button" class="ai-topbar__home" title="返回首页" aria-label="返回首页" @click="router.push('/app/dashboard')"><Icon icon="lucide:arrow-left" :width="17" /></button>
         <button
@@ -1067,7 +1077,7 @@ function displayThinkingParas(thinking: string): string[] {
           <AgentMark :size="25" class="ai-topbar__mark" />
           <div class="ai-topbar__identity-copy">
           <strong>{{ workspaceView === 'experts' ? '专家目录' : '星图 Agent' }}</strong>
-          <span>{{ workspaceView === 'experts' ? '选择任务视角' : '对话 · 任务 · 成果' }}</span>
+          <span>{{ workspaceView === 'experts' ? '选择任务视角' : currentMode?.label }}</span>
           </div>
         </div>
         <div class="ai-topbar__spacer" />
@@ -1121,7 +1131,8 @@ function displayThinkingParas(thinking: string): string[] {
         <template v-else>
           <div class="msg-list">
             <template v-for="msg in messages" :key="msg.id">
-              <div v-if="msg.role === 'user'" class="msg msg--user">
+              <template v-if="msg.role === 'user'">
+              <div class="msg msg--user">
                 <div class="msg__user-col">
                   <div v-if="displayUserAttachments(msg).length" class="msg__atts">
                     <span
@@ -1136,8 +1147,12 @@ function displayThinkingParas(thinking: string): string[] {
                   <Bubble class="ai-bubble ai-bubble--user" placement="end" variant="filled" shape="corner" avatar-size="0px" avatar-gap="0px" max-width="100%">
                     <template #content><span class="msg__bubble-text">{{ displayUserContent(msg) }}</span></template>
                   </Bubble>
+                </div>
+              </div>
+              <div v-if="shouldShowTaskRunCard(msg)" class="msg msg--assistant msg--run">
+                <AgentMark :size="28" />
+                <div class="msg__stack">
                   <AgentRunConversationCard
-                    v-if="shouldShowTaskRunCard(msg)"
                     :owner-key="resolveStudentId()"
                     :session-id="task.sessionId || agentChat.activeSessionId || ''"
                     :run-id="taskRunIdForMessage(msg)"
@@ -1160,12 +1175,38 @@ function displayThinkingParas(thinking: string): string[] {
                   />
                 </div>
               </div>
+              </template>
 
               <div v-else class="msg msg--assistant msg--assistant-bubble">
                 <Bubble class="ai-bubble ai-bubble--assistant" placement="start" no-style max-width="100%">
                   <template #avatar><AgentMark :size="28" /></template>
                   <template #content>
                     <div class="msg__stack">
+                      <AgentRunConversationCard
+                        v-if="shouldShowTaskRunCard(msg)"
+                        :owner-key="resolveStudentId()"
+                        :session-id="task.sessionId || agentChat.activeSessionId || ''"
+                        :run-id="taskRunIdForMessage(msg)"
+                        :run="taskRunSnapshotForMessage(msg)"
+                        :fallback-status="taskRunFallbackStatus(msg)"
+                        :events="taskRunTimelineForMessage(msg)?.events || []"
+                        :sync-state="taskRunTimelineForMessage(msg)?.syncState || 'idle'"
+                        :sync-error="taskRunTimelineForMessage(msg)?.syncError || ''"
+                        :busy="isCurrentTaskRunMessage(msg) && task.runControlBusy"
+                        :control-error="isCurrentTaskRunMessage(msg) ? task.runControlError : ''"
+                        :save-state="isCurrentTaskRunMessage(msg) ? task.runSaveState : null"
+                        :saved-plan="isCurrentTaskRunMessage(msg) ? task.savedRunPlan : null"
+                        :interactive="isCurrentTaskRunMessage(msg) && !!taskRunSnapshotForMessage(msg)"
+                        @load-history="task.loadAgentRunTimeline"
+                        @control="task.controlAgentRun"
+                        @resume="task.resumeAgentRun"
+                        @save="task.saveAgentRunPlan"
+                        @refresh="refreshTaskRunMessage"
+                        @read-saved-plan="task.readSavedAgentRunPlan"
+                      />
+                      <AgentStreamAnswer v-if="unifiedConversationEnabled" :events="taskRunTimelineForMessage(msg)?.events||[]"
+                        :contract-revision="taskRunSnapshotForMessage(msg)?.current_contract_revision"
+                        :settled="!!msg.content" />
                       <MessagePartsRenderer
                         :presentation="isHttpMode ? 'student' : undefined"
                         :compact-evidence="isHttpMode"
@@ -1195,28 +1236,6 @@ function displayThinkingParas(thinking: string): string[] {
                         <button v-if="task.pendingFollowupConfirmation.saveChoice !== 'confirmed'" type="button" class="agent-followup-actions__secondary"
                           @click="task.dismissFollowupSave(task.pendingFollowupConfirmation.key)">暂不保存</button>
                       </div>
-                      <AgentRunConversationCard
-                        v-if="shouldShowTaskRunCard(msg)"
-                        :owner-key="resolveStudentId()"
-                        :session-id="task.sessionId || agentChat.activeSessionId || ''"
-                        :run-id="taskRunIdForMessage(msg)"
-                        :run="taskRunSnapshotForMessage(msg)"
-                        :fallback-status="taskRunFallbackStatus(msg)"
-                        :events="taskRunTimelineForMessage(msg)?.events || []"
-                        :sync-state="taskRunTimelineForMessage(msg)?.syncState || 'idle'"
-                        :sync-error="taskRunTimelineForMessage(msg)?.syncError || ''"
-                        :busy="isCurrentTaskRunMessage(msg) && task.runControlBusy"
-                        :control-error="isCurrentTaskRunMessage(msg) ? task.runControlError : ''"
-                        :save-state="isCurrentTaskRunMessage(msg) ? task.runSaveState : null"
-                        :saved-plan="isCurrentTaskRunMessage(msg) ? task.savedRunPlan : null"
-                        :interactive="isCurrentTaskRunMessage(msg) && !!taskRunSnapshotForMessage(msg)"
-                        @load-history="task.loadAgentRunTimeline"
-                        @control="task.controlAgentRun"
-                        @resume="task.resumeAgentRun"
-                        @save="task.saveAgentRunPlan"
-                        @refresh="refreshTaskRunMessage"
-                        @read-saved-plan="task.readSavedAgentRunPlan"
-                      />
                       <span v-if="msg.id === streamingMsgId" class="cursor" aria-hidden="true" />
                     </div>
                   </template>
@@ -1257,6 +1276,10 @@ function displayThinkingParas(thinking: string): string[] {
               </div>
             </div>
           </div>
+            <RunInteractionCard v-if="unifiedConversationEnabled"
+              :rows="(task.interactionsByRun[task.activeRunId]||[]).filter(row=>row.status==='pending')"
+              :run="task.runControlSnapshot" :busy="task.interactionBusy" :error="task.interactionError"
+              @answer="task.answerInteraction(task.activeRunId,$event)" @refresh="task.loadAgentRunTimeline(task.activeRunId)" />
             <TaskNextActions v-if="taskCompanionEnabled"/>
         </template>
           <template v-if="taskCompanionEnabled && interactionMode === 'agent'">
@@ -1270,10 +1293,25 @@ function displayThinkingParas(thinking: string): string[] {
       </div>
 
       <div class="ai-composer" @keydown.esc="closeComposerMenu">
+        <ConversationQueue v-if="unifiedConversationEnabled" class="ai-composer__queue" :items="task.context?.inbox||[]" :paused="task.context?.queue_paused"
+            :busy="task.inboxBusy" :error="task.inboxError" @edit="(id,text)=>task.mutateInbox('edit',id,text)"
+            @remove="id=>task.mutateInbox('remove',id)" @resume="task.mutateInbox('continue')" @refresh="task.refreshInbox" />
+        <div class="ai-composer__context">
+          <button v-if="!unifiedConversationEnabled" type="button" class="composer-mode"
+            :aria-expanded="composerMenuOpen && composerMenuSection === 'mode'" aria-haspopup="menu"
+            :title="currentMode?.tip" :disabled="loading || composerRestoring" @click="openModeMenu">
+            <Icon :icon="interactionMode === 'experts' ? 'lucide:users-round' : interactionMode === 'ask' ? 'lucide:message-circle' : 'lucide:sparkles'" :width="15" />
+            {{ currentMode?.label }}
+            <Icon icon="lucide:chevron-down" :width="13" />
+          </button>
+          <label v-if="unifiedConversationEnabled" class="composer-mode"><input v-model="task.planMode" type="checkbox" :disabled="task.inputAdmissionBusy || composerRestoring" />计划模式</label>
+          <span class="ai-composer__mode-hint">{{ unifiedConversationEnabled?(task.planMode?'先审阅计划，再执行':'主对话 · 按需使用能力'):currentMode?.tip }}</span>
+          <span v-if="unifiedConversationEnabled&&task.conversationConnection==='reconnecting'" class="ai-composer__mode-hint" role="status">实时连接暂时中断，正在从已确认位置续读。</span>
+        </div>
         <div v-if="selectedExpert" class="selected-expert">
           <Icon :icon="selectedExpert.icon" :width="15" />
           <span>{{ selectedExpert.name }}</span>
-          <small>已写入任务说明，可继续编辑</small>
+          <small>{{unifiedConversationEnabled?'仅约束本轮可用能力，不修改原话':'已写入任务说明，可继续编辑'}}</small>
           <button type="button" aria-label="移除专家视角标记" title="移除标记并返回自动处理；已编辑的文字会保留" @click="removeSelectedExpert"><Icon icon="lucide:x" :width="14" /></button>
         </div>
         <Attachments
@@ -1287,13 +1325,19 @@ function displayThinkingParas(thinking: string): string[] {
           <template #file-list>
             <div v-for="file in attachments" :key="file.id" class="ai-file-transfer">
               <FilesCard :name="file.name" :file-size="file.size" :status="file.status==='error'?'error':undefined" :error-tip="file.error"
-                :description="file.status==='reading'?'正在上传或解析':undefined" @delete="removeAttachment(file.id)"/>
+                :description="file.status==='reading'?'正在上传或解析':undefined" />
+              <button type="button" class="ai-file-transfer__remove" :aria-label="`取消选择附件：${file.name}`"
+                title="仅取消本次选择，不删除文件" @click.stop="removeAttachment(file.id)">
+                <Icon icon="lucide:x" :width="14" />
+              </button>
+              <button v-if="taskCompanionEnabled&&file.status==='error'" type="button" class="ai-file-transfer__verify"
+                @click="task.restore()">核对附件选择</button>
               <i v-if="file.status==='reading'" class="ai-file-transfer__spinner" role="status" aria-label="正在上传或解析附件"/>
             </div>
           </template>
         </Attachments>
 
-        <div class="ai-composer__box" :class="{ 'is-disabled': loading || composerRestoring }" :aria-busy="composerRestoring">
+        <div class="ai-composer__box" :class="{ 'is-disabled': composerReadOnly }" :aria-busy="composerBusy || composerRestoring">
           <p v-if="composerRestoring" class="ai-task-reference" role="status">正在恢复对话，稍后即可继续输入。</p>
           <p v-if="sessionStartError" class="ai-task-reference" role="alert">{{ sessionStartError }}</p>
           <p v-if="pendingTaskRef" class="ai-task-reference">已关联这次简历核对，发送后会重新检查可读取的资料。</p>
@@ -1305,8 +1349,8 @@ function displayThinkingParas(thinking: string): string[] {
             class="ai-composer__sender"
             variant="updown"
             submit-type="enter"
-            :placeholder="composerRestoring ? '正在恢复对话…' : canSendAgentFollowup ? '继续补充当前任务，Enter 发送 · Shift+Enter 换行' : composerBusy ? '正在整理回复…' : '描述你的问题，Enter 发送 · Shift+Enter 换行'"
-            :disabled="composerBusy || composerRestoring"
+            :placeholder="composerPlaceholder"
+            :disabled="composerReadOnly"
             :loading="composerBusy"
             :auto-focus="false"
             @change="onSenderChange"
@@ -1342,41 +1386,45 @@ function displayThinkingParas(thinking: string): string[] {
             </template>
             <template #action-list>
               <div class="ai-composer__right">
-              <button type="button" class="composer-mode" :aria-expanded="composerMenuOpen && composerMenuSection === 'mode'" :title="modeOptions.find(opt => opt.id === interactionMode)?.tip" :disabled="composerRestoring" @click="openModeMenu">
-                <Icon :icon="interactionMode === 'experts' ? 'lucide:users-round' : interactionMode === 'ask' ? 'lucide:message-circle' : 'lucide:sparkles'" :width="15" />
-                {{ modeOptions.find(opt => opt.id === interactionMode)?.label }}
-                <Icon icon="lucide:chevron-down" :width="13" />
-              </button>
+              <button v-if="currentTurnCanStop" type="button" class="icon-btn"
+                :disabled="task.inboxBusy||task.runControlSnapshot?.cancel_requested" aria-label="停止当前回合，保留排队消息"
+                @click="task.mutateInbox('stop')"><Icon icon="lucide:square" :width="16" /></button>
               <button
                 type="button"
                 class="send-btn"
                 :disabled="(!inputMessage.trim() && !readyFileIds().length && !pendingTaskRef) || composerBusy || composerRestoring || attachmentsBusy"
-                aria-label="发送"
+                :aria-label="composerBusy ? '正在发送' : '发送'"
                 @click="onSenderSubmit"
               >
-                <Icon icon="lucide:arrow-up" :width="16" />
+                <Icon :icon="composerBusy ? 'lucide:loader-circle' : 'lucide:arrow-up'" :class="{ 'send-btn__spinner': composerBusy }" :width="18" />
               </button>
               </div>
             </template>
           </XSender>
+        </div>
+        <div class="ai-composer__hint">
+          <span v-if="composerBusy" role="status">{{ composerReadOnly ? '正在发送，请稍候' : '正在处理，可以先写下一条消息' }}</span>
+          <span v-else>Enter 发送 · Shift + Enter 换行</span>
         </div>
         <button v-if="composerMenuOpen" type="button" class="composer-menu-backdrop" aria-label="关闭添加菜单" @click="closeComposerMenu" />
         <div v-if="composerMenuOpen" class="composer-menu" :class="{ 'composer-menu--wide': composerMenuSection === 'experts', 'composer-menu--mode': composerMenuSection === 'mode' }">
           <template v-if="composerMenuSection === 'main'">
             <span class="composer-menu__label">添加到任务</span>
             <button type="button" @click="closeComposerMenu(); openFilePicker()"><Icon icon="lucide:paperclip" :width="16" />添加文件</button>
-            <button type="button" @click="composerMenuSection = 'mode'"><Icon icon="lucide:sparkles" :width="16" />切换模式<Icon class="composer-menu__chevron" icon="lucide:chevron-right" :width="14" /></button>
+            <button v-if="!unifiedConversationEnabled" type="button" @click="openModeMenu"><Icon icon="lucide:sparkles" :width="16" />切换模式<Icon class="composer-menu__chevron" icon="lucide:chevron-right" :width="14" /></button>
             <button type="button" @click="composerMenuSection = 'experts'"><Icon icon="lucide:users-round" :width="16" />选择专家<Icon class="composer-menu__chevron" icon="lucide:chevron-right" :width="14" /></button>
           </template>
           <template v-else-if="composerMenuSection === 'mode'">
             <button type="button" class="composer-menu__back" @click="composerMenuSection = 'main'"><Icon icon="lucide:arrow-left" :width="15" />模式</button>
-            <button v-for="opt in modeOptions" :key="opt.id" type="button" class="composer-menu__mode-option" @click="setInteractionMode(opt.id); closeComposerMenu()"><Icon icon="lucide:check" :width="14" :class="{ 'is-hidden': interactionMode !== opt.id }" /><span><strong>{{ opt.label }}</strong><small>{{ opt.tip }}</small></span></button>
+            <div ref="modeMenuRef" role="menu" aria-label="对话模式" @keydown="onModeMenuKeydown">
+            <button v-for="opt in modeOptions" :key="opt.id" type="button" role="menuitemradio" :aria-checked="interactionMode === opt.id" :disabled="loading || composerRestoring" class="composer-menu__mode-option" @click="chooseInteractionMode(opt.id)"><Icon icon="lucide:check" :width="14" :class="{ 'is-hidden': interactionMode !== opt.id }" /><span><strong>{{ opt.label }}</strong><small>{{ opt.tip }}</small></span></button>
+            </div>
           </template>
           <template v-else>
             <button type="button" class="composer-menu__back" @click="composerMenuSection = 'main'"><Icon icon="lucide:arrow-left" :width="15" />选择专家</button>
             <label class="composer-menu__search"><Icon icon="lucide:search" :width="15" /><input v-model="expertSearch" type="search" aria-label="搜索专家" placeholder="搜索专家" /></label>
             <div class="composer-menu__results"><button v-for="expert in quickExperts" :key="expert.id" type="button" @click="chooseExpert(expert)"><Icon :icon="expert.icon" :width="17" />{{ expert.name }}<small>{{ expert.byline }}</small></button><p v-if="!quickExperts.length">没有匹配的专家</p></div>
-            <button type="button" class="composer-menu__all" @click="openExpertDirectory"><Icon icon="lucide:arrow-up-right" :width="15" />浏览全部专家</button>
+            <button v-if="!unifiedConversationEnabled" type="button" class="composer-menu__all" @click="openExpertDirectory"><Icon icon="lucide:arrow-up-right" :width="15" />浏览全部专家</button>
           </template>
         </div>
       </div>
@@ -1388,6 +1436,12 @@ function displayThinkingParas(thinking: string): string[] {
 
 <style scoped>
 .ai-file-transfer{position:relative;display:inline-flex;margin-right:10px}
+.ai-composer__queue{max-width:912px;margin:0 auto 10px}
+.reasoning-load{font:inherit;font-size:12px;background:transparent;border:0;padding:6px 0;color:var(--color-text-muted);cursor:pointer;text-align:left}
+.ai-file-transfer__remove{position:absolute;right:0;top:0;display:grid;place-items:center;min-width:36px;min-height:36px;border:1px solid var(--color-border);border-radius:50%;background:var(--color-surface);color:var(--color-text);cursor:pointer;z-index:1;touch-action:manipulation}
+.ai-file-transfer__remove:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}
+.ai-file-transfer__verify{display:block;font:inherit;font-size:12px;border:0;background:transparent;color:var(--color-text-muted);padding:6px;cursor:pointer}
+@media(pointer:coarse){.ai-file-transfer__remove{min-width:44px;min-height:44px}}
 .ai-file-transfer__spinner{position:absolute;left:9px;top:8px;width:15px;height:15px;border:2px solid var(--color-primary,#b46849);border-right-color:transparent;border-radius:50%;animation:ai-file-transfer 1s linear infinite;background:var(--color-surface,#fffdf8)}
 @keyframes ai-file-transfer{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.ai-file-transfer__spinner{animation:none}}
@@ -1627,6 +1681,7 @@ function displayThinkingParas(thinking: string): string[] {
   height: 100%;
   position: relative;
   isolation: isolate;
+  background: var(--color-surface);
 }
 
 .ai-topbar {
@@ -1690,20 +1745,22 @@ function displayThinkingParas(thinking: string): string[] {
   justify-content: center;
 }
 
-.ai-main--empty .ai-messages { flex: 0 0 auto; overflow: visible; width: 100%; margin-top: auto; padding-bottom: 0; box-sizing: border-box; }
-.ai-main--empty .ai-composer { width: 100%; margin-bottom: auto; padding-top: 0; box-sizing: border-box; }
-.ai-main--empty .ai-composer__box { max-width: 800px; }
+.ai-main--empty .ai-message-area { flex: 1 1 auto; min-height: 0; margin-top: 0; }
+.ai-main--empty .ai-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; width: 100%; padding-bottom: 24px; box-sizing: border-box; }
+.ai-main--empty .ai-composer { width: 100%; flex: 0 0 auto; margin: 0; padding-top: 12px; box-sizing: border-box; }
+.ai-main--empty .ai-composer__box { max-width: 940px; }
 .ai-main--empty .ai-composer__input { min-height: 94px; }
 
 .welcome {
-  width: min(760px, 100%);
+  width: min(820px, 100%);
   margin: 0 auto;
   text-align: center;
   padding: 24px 4px 36px;
 }
 
 .welcome__component { display: block; text-align: center; padding: 0; }
-.welcome__component :deep(.elx-welcome__title) { font: 600 26px/1.3 var(--font-ui); letter-spacing: -0.03em; }
+.welcome__component :deep(.elx-welcome__header) { justify-content: center; }
+.welcome__component :deep(.elx-welcome__title) { font: 600 28px/1.3 var(--font-ui); letter-spacing: -0.03em; }
 .welcome__component :deep(.elx-welcome__description) { margin-top: 7px; font-size: 14.5px; line-height: 1.55; }
 .welcome__prompts :deep(.elx-prompts__items) { gap: 8px; justify-content: center; overflow: visible; }
 .welcome__prompts :deep(.elx-prompts__item) { height: auto; min-height: 34px; padding: 7px 12px; }
@@ -1737,7 +1794,7 @@ function displayThinkingParas(thinking: string): string[] {
 }
 
 .msg-list {
-  max-width: 720px;
+  max-width: 940px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -2228,22 +2285,28 @@ function displayThinkingParas(thinking: string): string[] {
 
 .ai-composer {
   position: relative;
-  padding: 0 20px 22px;
-  background: linear-gradient(to top, var(--color-background) 55%, transparent);
+  z-index: 1;
+  padding: 12px 20px 10px;
+  background: var(--color-surface);
 }
 
-.selected-expert { display: flex; align-items: center; gap: 7px; max-width: 720px; margin: 0 auto 9px; color: var(--color-primary); font-size: 12px; font-weight: 700; }
+.ai-composer__context { display: flex; align-items: center; gap: 12px; max-width: 940px; min-height: 36px; margin: 0 auto 6px; }
+.ai-composer__mode-hint { min-width: 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
+.ai-composer__hint { max-width: 940px; margin: 8px auto 0; min-height: 18px; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; text-align: center; }
+
+.selected-expert { display: flex; align-items: center; gap: 7px; max-width: 940px; margin: 0 auto 9px; color: var(--color-primary); font-size: 12px; font-weight: 700; }
 .selected-expert small { color: var(--color-text-muted); font-size: 10px; font-weight: 400; }
 .selected-expert button { display: grid; place-items: center; width: 23px; height: 23px; border: 0; border-radius: 5px; background: transparent; color: var(--color-text-muted); cursor: pointer; }
 .selected-expert button:hover { background: var(--chat-rail-bg); }
 .icon-btn--plus { border-radius: 50%; background: var(--chat-rail-bg); color: var(--color-text); }
 .composer-menu-backdrop { position: fixed; inset: 0; z-index: 9; border: 0; background: transparent; cursor: default; }
-.composer-menu { position: absolute; z-index: 10; left: max(20px, calc(50% - 360px)); bottom: 80px; width: min(245px, calc(100vw - 34px)); padding: 7px; border: 1px solid var(--color-border); border-radius: 13px; background: var(--color-surface); box-shadow: var(--shadow-lg); }
+.composer-menu { position: absolute; z-index: 10; left: max(20px, calc(50% - 470px)); bottom: 80px; width: min(245px, calc(100vw - 34px)); padding: 7px; border: 1px solid var(--color-border); border-radius: 13px; background: var(--color-surface); box-shadow: var(--shadow-lg); }
 .composer-menu--wide { width: min(305px, calc(100vw - 34px)); }
-.composer-menu--mode { left: auto; right: max(20px, calc(50% - 360px)); width: min(270px, calc(100vw - 34px)); }
+.composer-menu--mode { bottom: calc(100% - 8px); width: min(300px, calc(100vw - 34px)); }
 .composer-menu__label { display: block; padding: 7px 9px 6px; color: var(--color-text-muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
 .composer-menu button { display: flex; width: 100%; align-items: center; gap: 9px; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
 .composer-menu button:hover { background: var(--chat-rail-bg); }
+.composer-menu button[aria-checked='true'] { background: var(--chat-rail-bg); }
 .composer-menu button small { margin-left: auto; color: var(--color-text-muted); font-size: 10px; white-space: nowrap; }
 .composer-menu .composer-menu__mode-option { align-items: flex-start; }
 .composer-menu__mode-option > svg { flex: none; margin-top: 2px; }
@@ -2260,14 +2323,18 @@ function displayThinkingParas(thinking: string): string[] {
 .composer-menu .composer-menu__all { margin-top: 5px; border-top: 1px solid var(--color-border); border-radius: 0; color: var(--color-primary); }
 
 .ai-composer__box {
-  max-width: 720px;
+  max-width: 940px;
   margin: 0 auto;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: transparent;
-  box-shadow: none;
+  border: 1px solid color-mix(in srgb, var(--color-border) 88%, #8f877c 12%);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--color-surface) 97%, #fff 3%);
+  box-shadow: 0 2px 10px rgb(43 36 29 / 5%), 0 1px 2px rgb(43 36 29 / 4%);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
+.ai-composer__box :deep(.elx-x-sender),
+.ai-composer__box :deep(.elx-x-sender:focus-within) { border: 0; border-radius: inherit; box-shadow: none; }
+.ai-composer__box :deep(.elx-x-sender::after) { border: 0; }
 .ai-composer__sender { --el-border-radius-base: var(--radius-md); }
 .ai-composer__sender :deep(.elx-x-sender__content) { padding: 6px 10px 8px; }
 .ai-composer__sender :deep(.elx-x-sender__chat-room) { min-height: 72px; }
@@ -2276,14 +2343,14 @@ function displayThinkingParas(thinking: string): string[] {
 .ai-composer__sender :deep(.elx-x-sender__updown-action-list) { min-height: 42px; align-items: center; }
 .ai-composer__sender :deep(.elx-x-sender__prefix) { padding-left: 0; }
 .ai-composer__sender :deep(.elx-x-sender__action-list) { height: auto; }
-.ai-attachments { max-width: 720px; margin: 0 auto 7px; }
+.ai-attachments { max-width: 940px; margin: 0 auto 7px; }
 .ai-thinking { margin: 0; --elx-thinking-trigger-bg: var(--color-surface); --elx-thinking-trigger-bg-hover: var(--chat-rail-bg); --elx-thinking-trigger-border-color: var(--color-border); }
 .ai-thinking :deep(.elx-thinking__trigger) { width: auto; padding: 7px 10px; }
 .ai-thinking :deep(.elx-thinking__content) { color: var(--color-text-muted); }
 
 .ai-composer__box:focus-within {
-  border-color: transparent;
-  box-shadow: none;
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+  box-shadow: 0 3px 12px rgb(43 36 29 / 6%), 0 0 0 2px color-mix(in srgb, var(--color-primary) 4%, transparent);
 }
 
 .ai-composer__box.is-disabled { opacity: 0.85; }
@@ -2440,8 +2507,9 @@ function displayThinkingParas(thinking: string): string[] {
   margin-left: auto;
 }
 
-.composer-mode { display: inline-flex; align-items: center; gap: 5px; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+.composer-mode { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .composer-mode:hover:not(:disabled) { background: var(--chat-rail-bg); color: var(--color-text); }
+.composer-mode:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .composer-mode:disabled { opacity: .55; cursor: not-allowed; }
 
 .send-btn {
@@ -2463,10 +2531,11 @@ function displayThinkingParas(thinking: string): string[] {
 }
 
 .send-btn:disabled {
-  opacity: 0.22;
+  opacity: 0.45;
   cursor: not-allowed;
   transform: none;
 }
+.send-btn__spinner { animation: ai-file-transfer 1s linear infinite; }
 
 @media (max-width: 760px) {
   .ai-rail {
@@ -2505,10 +2574,13 @@ function displayThinkingParas(thinking: string): string[] {
   .ai-main--empty .ai-composer__input { min-height: 85px; }
   .welcome__shortcuts { margin-top: 18px; }
   .composer-menu { left: 12px; bottom: 78px; }
-  .composer-menu--mode { left: auto; right: 12px; }
+  .composer-menu--mode { left: 12px; right: auto; bottom: calc(100% - 8px); }
+  .ai-composer__context { gap: 6px; }
+  .ai-composer__mode-hint { font-size: 11px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .msg { animation: none; transition: none; }
+  .send-btn__spinner { animation: none; }
 }
 </style>

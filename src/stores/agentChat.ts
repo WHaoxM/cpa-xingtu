@@ -59,6 +59,8 @@ function mapHistoryToMessages(rows: AgentHistoryMessage[]): AIMessage[] {
       const timestamp = r.timestamp || r.created_at
       const toolCalls = mapAgentToolCalls(r.tool_calls || r.metadata?.tool_calls)
       const upgradeHint = r.metadata?.upgrade_hint
+      const attachments = normalizeHistoryParts(r)?.filter(part => part.type === 'attachment' && !!part.title)
+        .map(part => ({ name: (part as {title:string}).title }))
       return {
         id: r.id || r.message_id || `hist_${i}_${String(timestamp || i)}`,
         role: r.role as 'user' | 'assistant',
@@ -69,6 +71,7 @@ function mapHistoryToMessages(rows: AgentHistoryMessage[]): AIMessage[] {
         status: 'done' as const,
         toolCalls: toolCalls.length ? toolCalls : undefined,
         parts: normalizeHistoryParts(r),
+        attachments: attachments?.length ? attachments : undefined,
         artifacts: r.artifacts || r.metadata?.artifacts,
         turnId: r.turn_id || r.metadata?.turn_id,
         outcome: r.outcome || r.metadata?.outcome,

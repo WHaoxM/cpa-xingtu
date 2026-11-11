@@ -5,6 +5,9 @@ import {useUserStore} from './user'
 import {useAgentChatStore} from './agentChat'
 import {
  readTaskContext,bindTaskResources,submitTaskRun,readTaskRun,readTaskEvents,
+ subscribeConversationEvents,
+ readRunInteractions,answerRunInteraction,type RunInteraction,type InteractionAnswer,
+ readConversationInputs,submitConversationInput,mutateConversationInbox,type ConversationInputBody,type InboxMutation,type ConversationInputReceipt,
  readAgentRunPlan,controlAgentRun as postAgentRunControl,resumeAgentRun as postAgentRunResume,
  saveAgentRunArtifact as postAgentRunSave,
   submitAgentRunFollowup,recoverClassifiedAgentRunFollowup,
@@ -17,7 +20,7 @@ import type {AgentRunControlRequest,AgentRunControlSnapshot} from '@/components/
 import {appendContiguousAgentRunEvents} from '@/components/agent/agentRunEventModel'
 import type {MessagePart} from '@/types/ai'
 import {useChatAttachments} from '@/composables/useChatAttachments'
-import {taskCompanionEnabled} from '@/composables/taskCompanionFeature'
+import {taskCompanionEnabled,unifiedConversationEnabled} from '@/composables/taskCompanionFeature'
 type PendingAgentRunOperation={
  ownerId:string;sessionId:string;runId:string;kind:'control'|'save';fingerprint:string;key:string
  contractRevision?:number;planVersion?:number;planSha256?:string
@@ -131,6 +134,18 @@ async function agentRunFingerprint(value:unknown):Promise<string>{
 export const useAgentTaskStore=defineStore('agentTask',()=>{
  const user=useUserStore(),chat=useAgentChatStore()
  const media=useChatAttachments()
+ const planMode=ref(false),capabilityConstraint=ref<string|null>(null)
+ const interactionsByRun=ref<Record<string,RunInteraction[]>>({})
+ const interactionError=ref(''),interactionBusy=ref(false)
+ const pendingInteractionKeys=new Map<string,{fingerprint:string;key:string}>()
+ let pendingInput:{body:ConversationInputBody;key:string}|null=null
+ let inboxPollingKey=''
+ let streamAbort:AbortController|null=null,streamKey=''
+ const conversationConnection=ref<'connecting'|'live'|'reconnecting'|'idle'>('idle')
+ const inboxBusy=ref(false),inboxError=ref('')
+ const inputAdmissionBusy=ref(false)
+ let inputAdmissionIdentity:string|null=null
+ const inboxOperations=new Map<string,{signature:string;key:string}>()
  const opened=ref(false),draft=ref(''),busy=ref(false),error=ref(''),progress=ref(''),context=ref<TaskContext|null>(null)
  const available=ref<boolean|null>(null),sessionId=ref(''),transfer=ref('')
  const activeRunId=ref(''),runControlSnapshot=ref<AgentRunControlSnapshot|null>(null)
@@ -216,6 +231,7 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
    }
   }
  function clearRunControlState(clearTimelines=false){
+  if(clearTimelines){interactionsByRun.value={};interactionError.value='';interactionBusy.value=false;pendingInteractionKeys.clear();planMode.value=false;capabilityConstraint.value=null;pendingInput=null;inboxPollingKey='';inboxBusy.value=false;inboxError.value='';inboxOperations.clear()}
   runReadSeq++;savedPlanReadSeq++;activeRunId.value='';runControlSnapshot.value=null;savedRunPlan.value=null
   runControlBusy.value=false;runControlError.value='';runSaveState.value=null
   if(clearTimelines){runTimelineById.value={};timelineLoadPromises.clear()}
@@ -286,15 +302,16 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
      if(!page||page.run?.run_id!==runId||!Number.isInteger(page.latest_seq)||!Number.isInteger(page.cursor))
       throw Error('任务记录返回了不匹配的运行状态')
      const appended=appendContiguousAgentRunEvents(state.events,state.cursor,page.events||[])
-     if(appended.gap||page.cursor!==appended.cursor)
+     const alreadyApplied=unifiedConversationEnabled&&page.cursor<state.cursor&&page.latest_seq<=state.cursor
+     if(appended.gap||(!alreadyApplied&&page.cursor!==appended.cursor))
       throw Error('任务执行记录序号不连续，已停止应用后续事件')
-     if(page.cursor<state.cursor||page.latest_seq<page.cursor)
+     if((page.cursor<state.cursor&&!alreadyApplied)||page.latest_seq<page.cursor)
       throw Error('任务执行记录游标无效')
      const knownRun=runControlSnapshot.value?.run_id===runId?runControlSnapshot.value:state.run
      const currentRun=mergeAgentRunSnapshots(knownRun,page.run)
-     state.events=appended.events;state.cursor=appended.cursor;state.latestSeq=page.latest_seq;state.run=currentRun
+     state.events=appended.events;state.cursor=appended.cursor;state.latestSeq=Math.max(state.latestSeq,page.latest_seq);state.run=currentRun
      if(runId===activeRunId.value&&runCurrent(e,sid,runId))applyRunSnapshot(currentRun,e,sid)
-     if(page.has_more){
+     if(page.has_more&&!alreadyApplied){
       if(!page.events.length)throw Error('任务执行记录分页没有前进')
       continue
      }
@@ -316,8 +333,36 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
    return tracked
   }
   function loadAgentRunTimeline(runId:string){
+   if(unifiedConversationEnabled)void syncInteractions(runId,generation,sessionId.value)
    return syncAgentRunTimeline(runId,generation,sessionId.value,false)
   }
+ async function syncInteractions(runId:string,e:number,sid:string){
+  try{
+   const response=await readRunInteractions(runId)
+   if(!current(e,sid)||!canReadRunTimeline(runId))return
+   if(!response.data)throw Error('交互记录暂不可核实')
+   interactionsByRun.value={...interactionsByRun.value,[runId]:response.data.interactions}
+  }catch(err){if(current(e,sid))interactionError.value=err instanceof Error?err.message:'交互记录读取失败'}
+ }
+ async function answerInteraction(runId:string,payload:InteractionAnswer){
+  const sid=sessionId.value,e=generation,requestedOwner=owner()
+  if(interactionBusy.value||!canReadRunTimeline(runId))return
+  interactionBusy.value=true;interactionError.value=''
+  try{
+   const fingerprint=await agentRunFingerprint(payload)
+   const identity=[requestedOwner,sid,payload.request_id].join('|')
+   let operation=pendingInteractionKeys.get(identity)
+   if(operation&&operation.fingerprint!==fingerprint)throw Error('上一回答结果尚未核实，请先重新读取交互记录；没有提交更改后的回答。')
+   if(!operation){operation={fingerprint,key:crypto.randomUUID()};pendingInteractionKeys.set(identity,operation)}
+   const response=await answerRunInteraction(runId,payload,operation.key)
+   if(!current(e,sid)||owner()!==requestedOwner)return
+   if(!response.data||response.data.receipt.request_id!==payload.request_id)throw Error('回答回执尚未核实')
+   interactionsByRun.value={...interactionsByRun.value,[runId]:response.data.interactions}
+   pendingInteractionKeys.delete(identity)
+   applyRunSnapshot(response.data.run,e,sid);updateRunActivity(response.data.run,e,sid)
+  }catch(err){if(current(e,sid)&&owner()===requestedOwner)interactionError.value=err instanceof Error?err.message:'回答未确认，请用原回答重试或重新读取'}
+  finally{if(current(e,sid)&&owner()===requestedOwner)interactionBusy.value=false}
+ }
  function updateRunActivity(run:AgentRunControlSnapshot,e:number,sid:string,startPolling=true){
   if(!runCurrent(e,sid,run.run_id))return
    ensureRunTimeline(run.run_id).run=run
@@ -593,6 +638,7 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
    }
   }
  watch(()=>user.currentUser?.id,()=>{
+  inputAdmissionIdentity=null;inputAdmissionBusy.value=false;admitting=false
   generation++;opened.value=false;draft.value='';busy.value=false;error.value='';context.value=null;sessionId.value='';
    pending=null;retryHandoff=null;pollingKey='';pollingPromise=null;available.value=null;transfer.value='';progress.value='';clearRunControlState(true)
    followupRecords.value=readAgentRunFollowups();followupBusy.value=false;followupInFlight.clear()
@@ -600,6 +646,7 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
   mediaMutation.value=false
  },{flush:'sync'})
  watch(()=>chat.activeSessionId,id=>{
+  if(id!==sessionId.value){inputAdmissionIdentity=null;inputAdmissionBusy.value=false;admitting=false}
    if(!taskCompanionEnabled)return
    if(id&&id!==sessionId.value){generation++;media.clearAttachments();mediaMutation.value=false;sessionId.value=id;context.value=null;pending=null;draft.value='';busy.value=false;followupBusy.value=false;followupRecords.value=readAgentRunFollowups();error.value='';pollingKey='';pollingPromise=null;clearRunControlState(true);void restore()}
  })
@@ -612,12 +659,61 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
  }
  function hydrate(){
   for(const turn of context.value?.turns||[]){
-   if(!chat.messages.some(m=>m.id==='task-user-'+turn.run_id))chat.addMessage({id:'task-user-'+turn.run_id,role:'user',content:turn.message,timestamp:turn.created_at,status:'done'})
+   const attachmentNames=(turn as typeof turn & {attachment_names?:string[]}).attachment_names||[]
+   if(!chat.messages.some(m=>m.id==='task-user-'+turn.run_id))chat.addMessage({id:'task-user-'+turn.run_id,role:'user',content:turn.message.trim()?turn.message:'（已发送附件，未附文字）',timestamp:turn.created_at,status:'done',
+    attachments:attachmentNames.map(name=>({name}))})
    const existing=chat.messages.find(m=>m.id==='task-reply-'+turn.run_id)
    if(turn.reply&&!existing)chat.addMessage({id:'task-reply-'+turn.run_id,role:'assistant',content:turn.reply,
     parts:parts(turn.reply,turn.evidence_summary),timestamp:turn.created_at,status:'done'})
-   else if(turn.reply&&existing&&turn.status==='failed'){existing.content=turn.reply;existing.parts=parts(turn.reply,turn.evidence_summary)}
+   else if(turn.reply&&existing){existing.content=turn.reply;existing.parts=parts(turn.reply,turn.evidence_summary);existing.status='done'}
+   else if(unifiedConversationEnabled&&!existing)chat.addMessage({id:'task-reply-'+turn.run_id,role:'assistant',content:'',
+    timestamp:turn.created_at,status:'done',parts:[]})
   }
+ }
+ function startConversationStream(e:number,sid:string){
+  if(!unifiedConversationEnabled)return
+  const key=JSON.stringify([e,sid,owner()])
+  if(streamKey===key)return
+  streamAbort?.abort();const controller=new AbortController();streamAbort=controller;streamKey=key
+  let cursor=0,backoff=750
+  void(async()=>{
+   while(current(e,sid)&&streamKey===key&&!controller.signal.aborted){
+    conversationConnection.value=cursor?'reconnecting':'connecting'
+    try{
+     await subscribeConversationEvents(sid,cursor,controller.signal,async frame=>{
+      if(!current(e,sid)||streamKey!==key||controller.signal.aborted)return
+      if(frame.session_seq<=cursor)return
+      if(frame.session_seq!==cursor+1)throw Error('会话事件序号不连续，正在重新核对')
+      const state=ensureRunTimeline(frame.run_id)
+      if(frame.event.event_seq>state.cursor){
+       const merged=appendContiguousAgentRunEvents(state.events,state.cursor,[frame.event])
+       if(merged.gap){
+        // Historical per-run polling may have started at a different cursor.
+        // Reconcile from the authority before acknowledging this session frame.
+        const recovered=await syncAgentRunTimeline(frame.run_id,e,sid,true)
+        if(!recovered||recovered.cursor<frame.event.event_seq)throw Error('运行记录尚未恢复')
+       }else{state.events=merged.events;state.cursor=merged.cursor;state.latestSeq=Math.max(state.latestSeq,state.cursor)}
+      }
+      if(!current(e,sid)||streamKey!==key)return
+      cursor=frame.session_seq;backoff=750;conversationConnection.value='live'
+      if(frame.event.event_type!=='run.model_stream'){
+       // Snapshots supply plans/permissions/final results, never guessed from
+       // model text. Deltas themselves render without another HTTP round trip.
+       void syncAgentRunTimeline(frame.run_id,e,sid,true)
+       if(['run.interaction_requested','run.interaction_answered'].includes(frame.event.event_type))void syncInteractions(frame.run_id,e,sid)
+      }
+     },()=>{if(current(e,sid)&&streamKey===key)conversationConnection.value='live'})
+    }catch(err){
+     if(controller.signal.aborted)return
+     if(err&&typeof err==='object'&&'status' in err&&[401,403,409].includes(Number(err.status))){
+      if(current(e,sid)&&streamKey===key){conversationConnection.value='idle';streamKey='';error.value='会话或登录状态已失效，请重新核对；已接收的输入仍保留。'}
+      return
+     }
+     if(current(e,sid)&&streamKey===key)conversationConnection.value='reconnecting'
+     await new Promise(resolve=>setTimeout(resolve,backoff));backoff=Math.min(backoff*2,15000)
+    }
+   }
+  })()
  }
  async function restore(preferredRun?:AgentRunControlSnapshot|string,startPolling=true){
   const sid=sessionId.value||chat.activeSessionId
@@ -631,6 +727,11 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
    if(!mediaMutation.value)await media.restoreFiles(context.value.composer_files||[])
    if(!current(e,sid))return
    hydrate()
+   if(unifiedConversationEnabled){
+    startConversationStream(e,sid)
+    for(const turn of context.value.turns||[])void syncInteractions(turn.run_id,e,sid)
+    if(context.value.inbox?.length&&!context.value.queue_paused)void pollInbox(e,sid)
+   }
    const turns=context.value.turns||[],last=turns[turns.length-1]
    if(last?.status==='failed'&&(!context.value.active_run_id||context.value.active_run_status==='failed'))error.value=last.reply||'这次分析未完成，请先核对进展。'
    const preferredRunId=typeof preferredRun==='string'?preferredRun:preferredRun?.run_id
@@ -671,6 +772,84 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
   if(!context.value)throw Error(error.value||'任务上下文不可用')
   return sid
  }
+ function applyInboxReceipt(data:ConversationInputReceipt,e:number,sid:string){
+  if(!current(e,sid))return
+  if(!context.value||data.task.revision>=context.value.revision)context.value=data.task
+  hydrate()
+  startConversationStream(e,sid)
+  if(data.run){
+   if(activeRunId.value!==data.run.run_id){clearRunControlState();activeRunId.value=data.run.run_id}
+   applyRunSnapshot(data.run,e,sid);updateRunActivity(data.run,e,sid)
+  }
+  inboxError.value=data.warning||''
+  if(data.task.inbox?.length&&!data.task.queue_paused)void pollInbox(e,sid)
+ }
+ async function pollInbox(e:number,sid:string){
+  const key=JSON.stringify([owner(),e,sid])
+  if(inboxPollingKey===key)return
+  inboxPollingKey=key
+  try{
+   while(current(e,sid)&&inboxPollingKey===key){
+    const response=await readConversationInputs(sid)
+    if(!current(e,sid)||inboxPollingKey!==key)return
+    if(!response.data)throw Error('队列状态暂不可读取')
+    applyInboxReceipt(response.data,e,sid)
+    if(!response.data.task.inbox?.length||response.data.task.queue_paused)return
+    await new Promise(resolve=>setTimeout(resolve,1800))
+   }
+  }catch(err){if(current(e,sid))inboxError.value=err instanceof Error?err.message:'队列读取中断，已保留上次接收记录'}
+  finally{if(inboxPollingKey===key)inboxPollingKey=''}
+ }
+ async function sendUnified(text:string,files:string[]){
+  if(admitting||mediaMutation.value||(!text.trim()&&!files.length))return
+  if(media.attachments.value.some(r=>r.status!=='ready')){error.value='请先核对附件状态，未发送消息';return}
+  const admissionIdentity=crypto.randomUUID();inputAdmissionIdentity=admissionIdentity
+  admitting=true;inputAdmissionBusy.value=true;const requestedOwner=owner(),requestedSession=chat.activeSessionId,content=text.trim()
+  let sid='',e=generation
+  try{
+   sid=await ensure();e=generation
+   if(owner()!==requestedOwner||(requestedSession&&requestedSession!==sid)||!current(e,sid)||!context.value)return
+   if(pendingInput&&pendingInput.body.message!==content)throw Error('上一消息接收结果尚未核实，请先用原消息重试或重新读取队列。')
+   if(!pendingInput)pendingInput={key:crypto.randomUUID(),body:{message:content,attachment_ids:[...files],expected_revision:context.value.revision,
+    settings:{conversation_profile:'unified-v1',plan_mode:planMode.value,capability_constraint:capabilityConstraint.value}}}
+   const submitted=pendingInput
+   const response=await submitConversationInput(sid,submitted.body,submitted.key)
+   if(!current(e,sid)||owner()!==requestedOwner)return
+   if(!response.data?.receipt?.input_id)throw Error('消息接收回执尚未核实，原草稿保留')
+   pendingInput=null;error.value=''
+   if(draft.value.trim()===content)draft.value=''
+   media.takeAttachmentsByFileIds?.(submitted.body.attachment_ids)
+   applyInboxReceipt(response.data,e,sid)
+  }catch(err){if(current(e,sid)&&owner()===requestedOwner){
+   if(err&&typeof err==='object'&&'status' in err&&[400,403,404,409].includes(Number(err.status)))pendingInput=null
+   error.value=err instanceof Error?err.message:'接收结果尚未确认，原草稿保留'
+  }}
+  finally{if(inputAdmissionIdentity===admissionIdentity){inputAdmissionIdentity=null;admitting=false;inputAdmissionBusy.value=false}}
+ }
+ async function mutateInbox(action:InboxMutation['action'],inputId?:string,message?:string){
+  const sid=sessionId.value,e=generation,requestedOwner=owner()
+  if(!sid||!context.value||inboxBusy.value)return
+  inboxBusy.value=true;inboxError.value=''
+  try{
+   const payload:InboxMutation={action,expected_revision:context.value.revision,
+    ...(inputId?{input_id:inputId}:{}),...(action==='edit'?{message}: {})}
+   const signature=JSON.stringify(payload),identity=[sid,action,inputId||''].join('|')
+   let operation=inboxOperations.get(identity)
+   if(operation&&operation.signature!==signature)throw Error('上一次队列修改结果尚未核实，请先重新读取，不覆盖未决操作。')
+   if(!operation){operation={signature,key:crypto.randomUUID()};inboxOperations.set(identity,operation)}
+   const response=await mutateConversationInbox(sid,payload,operation.key)
+   if(!current(e,sid)||owner()!==requestedOwner)return
+   if(!response.data)throw Error('队列修改回执尚未核实')
+   inboxOperations.delete(identity);applyInboxReceipt(response.data,e,sid)
+  }catch(err){if(current(e,sid)&&owner()===requestedOwner)inboxError.value=err instanceof Error?err.message:'队列修改未确认，原记录保留'}
+  finally{if(current(e,sid)&&owner()===requestedOwner)inboxBusy.value=false}
+ }
+ async function refreshInbox(){
+  const e=generation,sid=sessionId.value
+  if(!sid)return
+  try{const response=await readConversationInputs(sid);if(response.data&&current(e,sid)){applyInboxReceipt(response.data,e,sid);inboxOperations.clear()}}
+  catch(err){if(current(e,sid))inboxError.value=err instanceof Error?err.message:'队列记录读取失败'}
+ }
  async function handoff(refs:TaskReference[],preferredSession?:string){
   if(busy.value)throw Error('当前任务仍在执行，请先核对结果再交接资料。')
   if(preferredSession&&preferredSession!==chat.activeSessionId){await chat.bootstrap();await chat.switchSession(preferredSession)}
@@ -687,10 +866,14 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
   }catch(err){if(current(e,sid)){error.value=err instanceof Error?err.message:'资料关联失败';throw err}}
   finally{if(current(e,sid))transfer.value=''}
  }
+ let uploadSettled:Promise<void>=Promise.resolve()
+ let removalTail:Promise<void>=Promise.resolve()
  async function addFiles(files:FileList|File[],_opts?:{sessionId?:string|null;studentId?:string}){
-  if(busy.value||mediaMutation.value)throw Error('请先等待当前资料处理完成')
+  if(mediaMutation.value)throw Error('请先等待当前资料处理完成')
   const requestedOwner=owner(),sid=await ensure(),e=generation
   if(owner()!==requestedOwner)return
+  let releaseUpload!:()=>void
+  uploadSettled=new Promise<void>(resolve=>{releaseUpload=resolve})
   mediaMutation.value=true;error.value=''
   try{
    await media.addFiles(files,{sessionId:sid,
@@ -702,14 +885,35 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
      if(!current(e,sid))return
      if(!meta.task_context)throw Error('文件已上传但未关联到任务，请重新读取核对；暂不发送')
      context.value=meta.task_context
+    },
+    onDiscardedUpload:async meta=>{
+     if(!current(e,sid))return
+     if(!meta.task_context)throw Error('附件取消选择尚未确认，请重新读取后移除')
+     context.value=meta.task_context
+     const refs=(meta.task_context.composer_files||[]).filter(r=>r.file_id!==meta.file_id).map(r=>({file_id:r.file_id}))
+     const response=await bindTaskResources(sid,refs,meta.task_context.revision,crypto.randomUUID(),'composer')
+     if(!current(e,sid))return
+     if(!response.data)throw Error('附件取消选择尚未确认，请重新读取后移除')
+     context.value=response.data
     }})
-  }finally{if(current(e,sid))mediaMutation.value=false}
+  }finally{if(current(e,sid))mediaMutation.value=false;releaseUpload()}
  }
- async function removeAttachment(id:string){
-  if(busy.value||mediaMutation.value)return
+ function removeAttachment(id:string):Promise<void>{
   const row=media.attachments.value.find(r=>r.id===id)
-  if(!row)return
-  if(!row.fileId){media.removeAttachment(id);return}
+  if(!row)return Promise.resolve()
+  if(!row.fileId){media.removeAttachment(id);return Promise.resolve()}
+  const requestedOwner=owner(),requestedSession=sessionId.value,requestedGeneration=generation
+  const operation=removalTail.then(async()=>{
+   await uploadSettled
+   if(owner()!==requestedOwner||!current(requestedGeneration,requestedSession))return
+   await removeUploadedAttachment(id)
+  })
+  removalTail=operation.catch(()=>{})
+  return operation
+ }
+ async function removeUploadedAttachment(id:string){
+  const row=media.attachments.value.find(r=>r.id===id)
+  if(!row?.fileId)return
   const sid=sessionId.value,e=generation
   if(!context.value||!sid)return
   mediaMutation.value=true;error.value=''
@@ -723,6 +927,7 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
   finally{if(current(e,sid))mediaMutation.value=false}
  }
  async function send(text=draft.value,files:string[]=[]){
+   if(unifiedConversationEnabled)return sendUnified(text,files)
    const hasLoadedCurrentRun=!!activeRunId.value&&runControlSnapshot.value?.run_id===activeRunId.value
    if((busy.value&&!hasLoadedCurrentRun)||admitting||followupBusy.value||mediaMutation.value||!text.trim())return
   if(media.attachments.value.some(r=>r.status!=='ready')){
@@ -754,11 +959,12 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
    busy.value=true;progress.value='请求正在保存'
    if(!pending)pending={key:crypto.randomUUID(),message:content,version:context.value!.revision,files}
    else if(pending.message!==content)throw Error('上一请求结果尚未核对，请先重试原消息。')
-   const response=await submitTaskRun(sid,pending.message,pending.version,pending.files,pending.key)
+   const response=await submitTaskRun(sid,pending.message,pending.version,pending.files,pending.key,
+    unifiedConversationEnabled?{conversation_profile:'unified-v1',plan_mode:planMode.value,capability_constraint:capabilityConstraint.value}:undefined)
    if(!current(e,sid))return
    if(!response.data?.run?.run_id)throw Error('请求结果未确认，请保留原消息重试')
    const submittedFiles=[...pending.files]
-   pending=null;draft.value='';error.value=''
+   pending=null;if(draft.value.trim()===content)draft.value='';error.value=''
    media.takeAttachmentsByFileIds?.(submittedFiles)
    await restore(response.data.run,false)
    if(activeRunId.value===response.data.run.run_id&&isActiveRun(response.data.run))await poll(response.data.run.run_id,e,sid)
@@ -789,6 +995,7 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
       continue
      }
      const status=runSnapshot.status
+     if(unifiedConversationEnabled&&['waiting_input','waiting_authorization','completed'].includes(status))await syncInteractions(run,e,sid)
      if(!activeAgentRunStatuses.has(status)){
       busy.value=false;progress.value=''
       if(['failed','cancelled','needs_reconciliation','partial','unavailable'].includes(status))
@@ -932,7 +1139,10 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
   if(draft.value.trim()&&draft.value.trim()!==failedQuestion.value){error.value='输入框中已有未发送内容，未覆盖；原问题仍在本任务记录中。';return}
   draft.value=failedQuestion.value
  }
+ watch([sessionId,()=>owner()],()=>{streamAbort?.abort();streamKey='';conversationConnection.value='idle'},{flush:'sync'})
    return {opened,draft,busy,error,progress,context,available,sessionId,transfer,result,failedQuestion,recoverQuestion,restore:()=>restore(),ensure,handoff,send,open,
+    planMode,capabilityConstraint,interactionsByRun,interactionError,interactionBusy,answerInteraction,conversationConnection,
+    inboxBusy,inboxError,inputAdmissionBusy,mutateInbox,refreshInbox,
     activeRunId,runControlSnapshot,runTimelineById,loadAgentRunTimeline,savedRunPlan,runControlBusy,runControlError,runSaveState,
     refreshAgentRun,controlAgentRun,resumeAgentRun,saveAgentRunPlan,readSavedAgentRunPlan,
     followupBusy,canSendFollowup,retryableFollowup,retryableNewTask,pendingFollowupConfirmation,
