@@ -17,7 +17,7 @@ export type ChatAttachment = {
 }
 
 const TEXT_EXTS = new Set(['txt', 'md', 'markdown', 'json', 'csv', 'log', 'yml', 'yaml'])
-const PARSE_EXTS = new Set(['pdf', 'docx', 'doc', 'png', 'jpg', 'jpeg', 'bmp', 'webp', 'tiff'])
+const PARSE_EXTS = new Set(['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'png', 'jpg', 'jpeg', 'bmp', 'webp', 'tiff'])
 const EXCERPT_CHARS = 280
 
 function extOf(name: string): string {

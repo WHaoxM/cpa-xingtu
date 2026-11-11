@@ -1320,7 +1320,7 @@ function displayThinkingParas(thinking: string): string[] {
                 type="file"
                 class="ai-composer__file"
                 multiple
-                accept=".txt,.md,.json,.csv,.pdf,.doc,.docx,.png,.jpg,.jpeg,.webp"
+                accept=".txt,.md,.json,.csv,.pdf,.doc,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp"
                 @change="onFilesSelected"
               >
               <button type="button" class="icon-btn icon-btn--plus" title="添加到任务" aria-label="添加到任务" :aria-expanded="composerMenuOpen" :disabled="loading || composerRestoring" @click="toggleComposerMenu">
