@@ -24,7 +24,7 @@ async function read(expected:number,session:string,account:string){
     view.value=response.data;error.value=false
     if(view.value.items.some(item=>item.status==='generating'))timer=setTimeout(()=>void read(expected,session,account),2500)
   }catch{
-    if(alive&&expected===generation&&view.value?.items.length)error.value=true
+    if(alive&&expected===generation&&task.sessionId===session&&owner.value===account)error.value=true
   }
 }
 watch(()=>[task.sessionId,owner.value,task.activeRunId,task.busy,task.runControlSnapshot?.status,task.context?.revision],
@@ -35,6 +35,7 @@ watch(()=>[task.sessionId,owner.value,task.activeRunId,task.busy,task.runControl
     void read(generation,String(session),String(account))
   },{immediate:true})
 onBeforeUnmount(()=>{alive=false;generation++;stop()})
+function refresh(){if(task.sessionId&&owner.value)void read(generation,task.sessionId,owner.value)}
 function explore(item:Item){
   void router.push({name:'student-career-analysis',query:{view:'exploration',role:item.role,market_analysis_id:item.analysis_id}})
 }
@@ -65,8 +66,8 @@ function visibleSources(sources:Source[]){
 </script>
 
 <template>
- <section v-if="view?.items.length" class="conversation-market" aria-label="本次对话的职业分析">
-  <article v-for="item in view.items" :key="item.analysis_id" class="conversation-market__item">
+ <section v-if="view?.items.length || error" class="conversation-market" aria-label="本次对话的职业分析">
+  <article v-for="item in view?.items || []" :key="item.analysis_id" class="conversation-market__item">
    <div class="conversation-market__heading"><strong>职业市场分析</strong><span>{{ item.role }} · {{ item.region }}</span></div>
    <p>{{ item.question }}</p>
    <p v-if="item.status==='generating'" role="status">正在生成分析…</p>
@@ -90,8 +91,8 @@ function visibleSources(sources:Source[]){
     <button type="button" @click="explore(item)">在职业探索中使用这份分析</button>
    </template>
   </article>
-  <p v-if="view.has_more">这里只显示最近的分析。</p>
-  <p v-if="error" role="status">分析状态暂时无法更新，请稍后重新打开对话。</p>
+  <p v-if="view?.has_more">这里只显示最近的分析。</p>
+  <p v-if="error" role="status">分析状态暂时无法更新。 <button type="button" @click="refresh">重新读取</button></p>
   <p v-if="retryError" role="status">{{ retryError }}</p>
  </section>
 </template>
