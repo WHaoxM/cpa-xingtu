@@ -28,6 +28,9 @@ async function read(expected=generation){
 async function submit(){
   const text=question.value.trim();if(!text||sending.value||active.value)return
   const expected=generation;sending.value=true;error.value=''
+  if(new TextEncoder().encode(context.value.trim()).length>65535){
+    error.value='补充资料暂时无法完整保存，请精简后再试。';sending.value=false;return
+  }
   if(pending&&(pending.role!==props.role||pending.region!==props.region||pending.question!==text||pending.context!==context.value.trim())){
     error.value='上次请求尚未确认，请先重新读取。';sending.value=false;return
   }
@@ -70,7 +73,7 @@ onBeforeUnmount(()=>{alive=false;generation++;stop()})
       <label for="market-question">你想了解什么？</label>
       <textarea id="market-question" v-model="question" maxlength="2000" rows="3" placeholder="例如：这个方向的工作机会和发展趋势如何？"/>
       <label for="market-context">补充资料（可选）</label>
-      <textarea id="market-context" v-model="context" maxlength="3000" rows="3" placeholder="粘贴你希望一起分析的岗位信息、资讯或观点"/>
+      <textarea id="market-context" v-model="context" rows="3" placeholder="粘贴你希望一起分析的岗位信息、资讯或观点"/>
       <button type="submit" :disabled="sending||active||!question.trim()">{{ view?.latest_result?'再次生成':'生成分析' }} <Icon icon="lucide:arrow-right" :width="15"/></button>
     </form>
     <p v-if="error" role="alert" class="market-status">{{ error }} <button type="button" class="market-retry" @click="read()">重新读取</button></p>
