@@ -2,49 +2,63 @@
 import {computed, onBeforeUnmount, ref, watch} from 'vue'
 import {Icon} from '@iconify/vue'
 import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
+import {ApiError} from '@/api/types'
 import {renderMarkdown} from '@/utils/markdown'
 
 type Source = {title:string;url:string|null;published_at?:string|null;retrieved_at?:string|null}
 type Item = {analysis_id:string;question:string;context?:string;status:string;result:{analysis:string;sources:Source[]}|null}
-type View = {latest:Item|null;latest_result:Item|null}
+type View = {latest:Item|null;latest_result:Item|null;submitted_analysis_id?:string|null}
 const props=defineProps<{role:string;region:string}>()
 const emit=defineEmits<{explore:[analysisId:string]}>()
 const question=ref(''),context=ref(''),view=ref<View|null>(null),sending=ref(false),error=ref('')
 const active=computed(()=>view.value?.latest?.status==='generating')
 const unfinished=computed(()=>!!view.value?.latest&&!active.value&&view.value.latest.status!=='completed')
 let generation=0,timer:ReturnType<typeof setTimeout>|undefined,alive=true,hydrateInputs=true
-let pending:{key:string;role:string;region:string;question:string;context:string}|null=null
+type Pending = {key:string;role:string;region:string;question:string;context:string}
+const pending=ref<Pending|null>(null)
 function stop(){if(timer)clearTimeout(timer);timer=undefined}
 async function read(expected=generation){
+  if(sending.value&&pending.value)return
   stop()
+  const attempt=pending.value
   try{
-    const response=await httpGet<View>('/api/career/market-analyses',{role:props.role,region:props.region})
+    const response=await httpGet<View>('/api/career/market-analyses',{role:props.role,region:props.region,request_key:attempt?.key})
     if(!alive||expected!==generation)return
     view.value=response.data||null
+    if(attempt&&pending.value?.key===attempt.key){
+      if(response.data?.submitted_analysis_id){pending.value=null;question.value='';error.value=''}
+      else error.value='暂未找到上次提交；可使用原内容重试，或稍后再次确认。'
+    }
     if(hydrateInputs){context.value=view.value?.latest?.context||'';hydrateInputs=false}
     if(active.value)timer=setTimeout(()=>void read(expected),2500)
   }catch{if(alive&&expected===generation)error.value='暂时无法读取分析，请稍后再试。'}
 }
 async function submit(){
-  const text=question.value.trim();if(!text||sending.value||active.value)return
+  const text=question.value.trim();if(!text||sending.value||(active.value&&!pending.value))return
   const expected=generation;sending.value=true;error.value=''
   if(new TextEncoder().encode(context.value.trim()).length>65535){
     error.value='补充资料暂时无法完整保存，请精简后再试。';sending.value=false;return
   }
-  if(pending&&(pending.role!==props.role||pending.region!==props.region||pending.question!==text||pending.context!==context.value.trim())){
+  if(pending.value&&(pending.value.role!==props.role||pending.value.region!==props.region||pending.value.question!==text||pending.value.context!==context.value.trim())){
     error.value='上次请求尚未确认，请先重新读取。';sending.value=false;return
   }
-  if(!pending)pending={key:crypto.randomUUID(),role:props.role,region:props.region,question:text,context:context.value.trim()}
+  if(!pending.value)pending.value={key:crypto.randomUUID(),role:props.role,region:props.region,question:text,context:context.value.trim()}
+  const attempt=pending.value
   try{
     const response=await httpSend<View>('POST','/api/career/market-analyses',
-      {role:pending.role,region:pending.region,question:pending.question,context:pending.context},undefined,{'Idempotency-Key':pending.key})
+      {role:attempt.role,region:attempt.region,question:attempt.question,context:attempt.context},undefined,{'Idempotency-Key':attempt.key})
     if(!alive||expected!==generation)return
-    view.value=response.data||null;pending=null;question.value=''
+    view.value=response.data||null
+    if(!response.data?.submitted_analysis_id){error.value='提交结果尚未确认，请重新读取。';return}
+    pending.value=null;question.value=''
     if(active.value)timer=setTimeout(()=>void read(expected),2500)
-  }catch{if(alive&&expected===generation)error.value='分析请求尚未确认，请保留问题后重试。'}
+  }catch(err){if(alive&&expected===generation){
+    if(err instanceof ApiError&&err.kind==='http'&&err.status===400){pending.value=null;error.value=err.message}
+    else error.value='分析请求尚未确认，请先确认上次提交或使用原内容重试。'
+  }}
   finally{if(alive&&expected===generation)sending.value=false}
 }
-watch(()=>[props.role,props.region],()=>{generation++;stop();view.value=null;pending=null;question.value='';context.value='';hydrateInputs=true;error.value='';sending.value=false;void read()}, {immediate:true})
+watch(()=>[props.role,props.region],()=>{generation++;stop();view.value=null;pending.value=null;question.value='';context.value='';hydrateInputs=true;error.value='';sending.value=false;void read()}, {immediate:true})
 watch(()=>view.value?.latest,latest=>{
   if(latest&&unfinished.value&&!question.value.trim())question.value=latest.question
 })
@@ -71,12 +85,12 @@ onBeforeUnmount(()=>{alive=false;generation++;stop()})
     <p v-else-if="unfinished" role="status" class="market-status">本次分析未完成，请稍后重试。</p>
     <form @submit.prevent="submit">
       <label for="market-question">你想了解什么？</label>
-      <textarea id="market-question" v-model="question" maxlength="2000" rows="3" placeholder="例如：这个方向的工作机会和发展趋势如何？"/>
+      <textarea id="market-question" v-model="question" :disabled="!!pending" maxlength="2000" rows="3" placeholder="例如：这个方向的工作机会和发展趋势如何？"/>
       <label for="market-context">补充资料（可选）</label>
-      <textarea id="market-context" v-model="context" rows="3" placeholder="粘贴你希望一起分析的岗位信息、资讯或观点"/>
-      <button type="submit" :disabled="sending||active||!question.trim()">{{ view?.latest_result?'再次生成':'生成分析' }} <Icon icon="lucide:arrow-right" :width="15"/></button>
+      <textarea id="market-context" v-model="context" :disabled="!!pending" rows="3" placeholder="粘贴你希望一起分析的岗位信息、资讯或观点"/>
+      <button type="submit" :disabled="sending||(!pending&&active)||!question.trim()">{{ pending?'用原内容重试':view?.latest_result?'再次生成':'生成分析' }} <Icon icon="lucide:arrow-right" :width="15"/></button>
     </form>
-    <p v-if="error" role="alert" class="market-status">{{ error }} <button type="button" class="market-retry" @click="read()">重新读取</button></p>
+    <p v-if="error" role="alert" class="market-status">{{ error }} <button type="button" class="market-retry" :disabled="sending" @click="read()">{{ pending?'确认上次提交':'重新读取' }}</button></p>
   </section>
 </template>
 
