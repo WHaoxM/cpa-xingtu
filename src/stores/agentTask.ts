@@ -660,8 +660,10 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
  function hydrate(){
   for(const turn of context.value?.turns||[]){
    const attachmentNames=(turn as typeof turn & {attachment_names?:string[]}).attachment_names||[]
-   if(!chat.messages.some(m=>m.id==='task-user-'+turn.run_id))chat.addMessage({id:'task-user-'+turn.run_id,role:'user',content:turn.message.trim()?turn.message:'（已发送附件，未附文字）',timestamp:turn.created_at,status:'done',
+   const userMessage=chat.messages.find(m=>m.id==='task-user-'+turn.run_id)
+   if(!userMessage)chat.addMessage({id:'task-user-'+turn.run_id,role:'user',content:turn.message.trim()?turn.message:'（已发送附件，未附文字）',timestamp:turn.created_at,status:'done',
     attachments:attachmentNames.map(name=>({name}))})
+   else if(attachmentNames.length&&!userMessage.attachments?.length)userMessage.attachments=attachmentNames.map(name=>({name}))
    const existing=chat.messages.find(m=>m.id==='task-reply-'+turn.run_id)
    if(turn.reply&&!existing)chat.addMessage({id:'task-reply-'+turn.run_id,role:'assistant',content:turn.reply,
     parts:parts(turn.reply,turn.evidence_summary),timestamp:turn.created_at,status:'done'})
