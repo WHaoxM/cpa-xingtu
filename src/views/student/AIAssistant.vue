@@ -1,12 +1,15 @@
 ﻿<!-- 页面：AI助手；路由：student/ai-assistant（student-ai-assistant）；角色：STUDENT -->
 <script setup lang="ts">
-import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, toRef } from 'vue'
+import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, toRef, provide } from 'vue'
 import {storeToRefs} from 'pinia'
 import {useAgentTaskStore} from '@/stores/agentTask'
 import {taskCompanionEnabled,unifiedConversationEnabled} from '@/composables/taskCompanionFeature'
 import AgentStreamAnswer from '@/components/agent/AgentStreamAnswer.vue'
 import RunInteractionCard from '@/components/agent/RunInteractionCard.vue'
 import ConversationQueue from '@/components/agent/ConversationQueue.vue'
+import AgentArtifactPanel from '@/components/agent/AgentArtifactPanel.vue'
+import SelectionActionToolbar from '@/components/agent/SelectionActionToolbar.vue'
+import { agentArtifactPanelKey } from '@/composables/agentArtifactPanel'
 import { useRouter, useRoute } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { Attachments, FilesCard, Bubble, Conversations, Prompts, Thinking, Welcome, XSender } from 'vue-element-plus-x'
@@ -24,7 +27,7 @@ import { mountSessionResources } from '@/api/agentMedia'
 import { getPipelineStatus, getPipelineEvents } from '@/api/pipeline'
 import { toFriendlyApiError } from '@/api/types'
 import { CURRENT_USER_ID } from '@/mock/data'
-import type { AIMessage, AIToolCall } from '@/types'
+import type { AIMessage, AIToolCall, ArtifactRef } from '@/types'
 import MessagePartsRenderer from '@/components/agent/MessagePartsRenderer.vue'
 import AgentMark from '@/components/agent/AgentMark.vue'
 import GlowCloud from '@/components/agent/GlowCloud.vue'
@@ -85,6 +88,9 @@ const inputMessage = taskCompanionEnabled?toRef(task,'draft'):ref('')
 const messagesContainer = ref<HTMLDivElement>()
 const fileInputRef = ref<HTMLInputElement>()
 const composerInputRef = ref<InstanceType<typeof XSender>>()
+const activeArtifact = ref<ArtifactRef | null>(null)
+const artifactReturnFocus = ref<HTMLElement | null>(null)
+const selectionToolbar = ref<{ text: string; left: number; top: number; sessionId: string } | null>(null)
 const loading = ref(false)
 const composerRestoring = ref(getApiMode() === 'http')
 watch(()=>task.busy,value=>{if(taskCompanionEnabled)loading.value=value})
@@ -143,6 +149,96 @@ function messageForStudentView(message: AIMessage): AIMessage {
   delete visibleMessage.thinking
   return visibleMessage
 }
+
+function openArtifactPanel(artifact: ArtifactRef) {
+  artifactReturnFocus.value = document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null
+  activeArtifact.value = artifact
+}
+
+function closeArtifactPanel(restoreFocus = true) {
+  activeArtifact.value = null
+  const returnFocus = artifactReturnFocus.value
+  artifactReturnFocus.value = null
+  if (restoreFocus && returnFocus?.isConnected) {
+    void nextTick(() => returnFocus.focus())
+  }
+}
+
+provide(agentArtifactPanelKey, { open: openArtifactPanel })
+
+function closeSelectionToolbar() {
+  selectionToolbar.value = null
+}
+
+function onSelectionDismissPointerDown(event: PointerEvent) {
+  if (!(event.target instanceof Element)) return
+  if (event.target.closest('.selection-action-toolbar, .msg--assistant-bubble')) return
+  closeSelectionToolbar()
+}
+
+function selectionNodeElement(node: Node): HTMLElement | null {
+  if (node instanceof HTMLElement) return node
+  return node.parentElement
+}
+
+function onAssistantTextSelection(event: MouseEvent | KeyboardEvent) {
+  const host = event.currentTarget as HTMLElement
+  const selection = window.getSelection()
+  if (!selection || selection.isCollapsed || !selection.toString().trim()) {
+    closeSelectionToolbar()
+    return
+  }
+
+  const range = selection.getRangeAt(0)
+  const start = selectionNodeElement(range.startContainer)
+  const end = selectionNodeElement(range.endContainer)
+  const startBody = start?.closest('.msg__body')
+  const endBody = end?.closest('.msg__body')
+  if (!startBody || !endBody
+    || startBody.closest('.msg--assistant-bubble') !== host
+    || endBody.closest('.msg--assistant-bubble') !== host) {
+    closeSelectionToolbar()
+    return
+  }
+
+  const bounds = range.getBoundingClientRect()
+  const halfWidth = Math.min(240, Math.max(0, window.innerWidth / 2 - 12))
+  const center = bounds.left + bounds.width / 2
+  const left = Math.round(Math.min(window.innerWidth - halfWidth - 12, Math.max(halfWidth + 12, center)))
+  const top = Math.round(bounds.bottom + 58 < window.innerHeight ? bounds.bottom + 8 : Math.max(8, bounds.top - 48))
+  selectionToolbar.value = {
+    text: selection.toString().trim(),
+    left,
+    top,
+    sessionId: agentChat.activeSessionId || '',
+  }
+}
+
+function prepareSelectionPrompt(instruction: string) {
+  const selected = selectionToolbar.value
+  if (!selected || composerReadOnly.value) return
+  if (selected.sessionId !== (agentChat.activeSessionId || '')) {
+    closeSelectionToolbar()
+    return
+  }
+
+  const quoted = selected.text.split(/\r?\n/u).map(line => `> ${line}`).join('\n')
+  const prompt = `${instruction}\n\n${quoted}`
+  const existingDraft = inputMessage.value
+  inputMessage.value = existingDraft
+    ? `${existingDraft}${existingDraft.endsWith('\n') ? '\n' : '\n\n'}${prompt}`
+    : prompt
+  closeSelectionToolbar()
+  void nextTick(() => composerInputRef.value?.focus())
+}
+
+watch(() => agentChat.activeSessionId, (sessionId, previousSessionId) => {
+  if (sessionId === previousSessionId) return
+  closeSelectionToolbar()
+  closeArtifactPanel(false)
+})
 function refreshTaskRunMessage(runId: string): void {
   if (runId === task.activeRunId) void task.refreshAgentRun()
   else void task.loadAgentRunTimeline(runId)
@@ -183,6 +279,8 @@ watch(() => route.query.task_id, async raw => {
 }, { immediate: true })
 
 onMounted(async () => {
+  document.addEventListener('pointerdown', onSelectionDismissPointerDown)
+  window.addEventListener('resize', closeSelectionToolbar)
   try {
     await agentChat.bootstrap()
     const requestedSession = typeof route.query.session_id === 'string' ? route.query.session_id : ''
@@ -392,6 +490,8 @@ watch(inputMessage, (v) => {
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onSelectionDismissPointerDown)
+  window.removeEventListener('resize', closeSelectionToolbar)
   clearAllTimers()
   stopAllPolls()
 })
@@ -442,12 +542,18 @@ const promptItems = [
   },
 ]
 
-const conversationItems = computed(() => agentChat.sidebarItems.map(conversation => ({
-  ...conversation,
-  id: conversation.sessionId,
-  label: displayUserText(conversation.title || '') || '新对话',
-  disabled: loading.value || agentChat.switching,
-})))
+const conversationSearch = ref('')
+const conversationItems = computed(() => {
+  const query = conversationSearch.value.trim().toLocaleLowerCase()
+  return agentChat.sidebarItems
+    .map(conversation => ({
+      ...conversation,
+      id: conversation.sessionId,
+      label: displayUserText(conversation.title || '') || '新对话',
+      disabled: loading.value || agentChat.switching,
+    }))
+    .filter(conversation => !query || conversation.label.toLocaleLowerCase().includes(query))
+})
 
 const attachmentCards = computed(() => attachments.value.map(attachment => ({
   uid: attachment.id,
@@ -855,6 +961,9 @@ function startActionPlan(handoffId: string) {
 
 async function clearChat() {
   if (composerRestoring.value) return
+  closeSelectionToolbar()
+  closeArtifactPanel(false)
+  conversationSearch.value = ''
   clearAllTimers()
   stopAllPolls()
   loading.value = false
@@ -876,6 +985,8 @@ async function clearChat() {
 }
 
 async function onSelectConversation(sessionId: string, initialRestore = false) {
+  closeSelectionToolbar()
+  closeArtifactPanel(false)
   if ((!initialRestore && loading.value) || (composerRestoring.value && !initialRestore)) return
   if (sessionId === agentChat.activeSessionId) {
     workspaceView.value = 'chat'
@@ -1005,7 +1116,7 @@ function displayThinkingParas(thinking: string): string[] {
 
 <template>
   <div ref="pageRef" class="ai-page page page--compact">
-    <div class="ai-shell" :class="{ 'ai-shell--with-rail': sidebarOpen }">
+    <div class="ai-shell" :class="{ 'ai-shell--with-rail': sidebarOpen, 'ai-shell--with-artifact': !!activeArtifact }">
       <aside v-if="sidebarOpen" class="ai-rail" aria-label="会话列表">
         <button type="button" class="ai-rail__brand" aria-label="返回职导星图首页" @click="router.push('/app/dashboard')">
           <AgentMark :size="28" /><span><strong>职导星图</strong><small>Agent 工作台</small></span><Icon icon="lucide:arrow-up-right" :width="14" />
@@ -1028,7 +1139,12 @@ function displayThinkingParas(thinking: string): string[] {
           <button type="button" :disabled="loading" :class="{ 'is-active': workspaceView === 'chat' }" @click="workspaceView = 'chat'; closeComposerMenu()"><Icon icon="lucide:message-square" :width="16" />对话</button>
           <button type="button" :disabled="loading&&!unifiedConversationEnabled" :class="{ 'is-active': workspaceView === 'experts' }" @click="openExpertDirectory"><Icon icon="lucide:users-round" :width="16" />{{unifiedConversationEnabled?'可用能力':'专家与协作组'}}</button>
         </nav>
-        <span class="ai-rail__section-label">最近任务</span>
+        <div class="ai-rail__search">
+          <Icon icon="lucide:search" :width="15" aria-hidden="true" />
+          <input v-model="conversationSearch" type="search" aria-label="按标题搜索历史会话" placeholder="搜索会话标题" />
+          <button v-if="conversationSearch" type="button" aria-label="清空会话搜索" @click="conversationSearch = ''"><Icon icon="lucide:x" :width="13" /></button>
+        </div>
+        <span class="ai-rail__section-label">最近对话</span>
         <p v-if="agentChat.sessionListError" class="ai-session-error" role="alert">
           {{ agentChat.sessionListError }}
           <button type="button" @click="agentChat.bootstrap()">重试读取</button>
@@ -1059,6 +1175,7 @@ function displayThinkingParas(thinking: string): string[] {
             </template>
           </Conversations>
           <p v-if="!agentChat.sidebarItems.length && !agentChat.sessionListError" class="ai-rail__empty">暂无历史会话</p>
+          <p v-else-if="agentChat.sidebarItems.length && !conversationItems.length" class="ai-rail__empty">没有匹配的会话标题</p>
         </div>
       </aside>
 
@@ -1115,7 +1232,7 @@ function displayThinkingParas(thinking: string): string[] {
         >重新读取这段对话</button>
       </p>
 
-      <div ref="messagesContainer" class="ai-messages" :class="{ 'ai-messages--empty': isEmptyChat }">
+      <div ref="messagesContainer" class="ai-messages" :class="{ 'ai-messages--empty': isEmptyChat }" @scroll="closeSelectionToolbar">
         <template v-if="isInitialState">
           <div class="welcome">
             <GlowCloud v-if="isEmptyChat" class="welcome__companion" />
@@ -1188,7 +1305,7 @@ function displayThinkingParas(thinking: string): string[] {
               </div>
               </template>
 
-              <div v-else class="msg msg--assistant msg--assistant-bubble">
+              <div v-else class="msg msg--assistant msg--assistant-bubble" @mouseup="onAssistantTextSelection" @keyup="onAssistantTextSelection">
                 <Bubble class="ai-bubble ai-bubble--assistant" placement="start" no-style max-width="100%">
                   <template #avatar><AgentMark :size="28" /></template>
                   <template #content>
@@ -1445,7 +1562,16 @@ function displayThinkingParas(thinking: string): string[] {
       </div>
       </template>
       </div>
+      <AgentArtifactPanel v-if="activeArtifact" :artifact="activeArtifact" @close="closeArtifactPanel()" />
     </div>
+    <SelectionActionToolbar
+      v-if="selectionToolbar"
+      :left="selectionToolbar.left"
+      :top="selectionToolbar.top"
+      :selected-text="selectionToolbar.text"
+      @action="prepareSelectionPrompt"
+      @dismiss="closeSelectionToolbar"
+    />
   </div>
 </template>
 
@@ -1475,6 +1601,11 @@ function displayThinkingParas(thinking: string): string[] {
 }
 
 .ai-shell--with-rail {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.ai-shell--with-artifact {
   flex-direction: row;
   align-items: stretch;
 }
@@ -1509,6 +1640,24 @@ function displayThinkingParas(thinking: string): string[] {
 .ai-rail__nav button.is-active { font-weight: 700; }
 .ai-rail__nav button:disabled { opacity: .5; cursor: not-allowed; }
 .ai-rail__section-label { padding: 17px 17px 5px; color: var(--color-text-muted); font-size: 10px; font-weight: 700; letter-spacing: .07em; }
+
+.ai-rail__search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 12px 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+.ai-rail__search:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 12%, transparent); }
+.ai-rail__search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--color-text); font: inherit; font-size: 12px; }
+.ai-rail__search input::placeholder { color: var(--color-text-muted); }
+.ai-rail__search > button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); cursor: pointer; }
+.ai-rail__search > button:hover { background: var(--chat-rail-bg); color: var(--color-text); }
+.ai-rail__search > button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
 
 .ai-rail__new {
   flex: 1;

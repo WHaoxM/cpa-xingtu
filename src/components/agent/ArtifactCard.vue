@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { ElMessage } from 'element-plus'
@@ -7,6 +7,7 @@ import type { ArtifactRef, PortraitPreview, MatchPreview, ReportPreview, PlanPre
 import { getAgentArtifact, type AgentArtifactDetail } from '@/api/agent'
 import { getApiMode } from '@/api/config'
 import { saveArtifactHandoff } from '@/composables/useAgentArtifactHandoff'
+import { agentArtifactPanelKey } from '@/composables/agentArtifactPanel'
 
 const props = defineProps<{
   artifact: ArtifactRef
@@ -14,6 +15,7 @@ const props = defineProps<{
 }>()
 
 const router = useRouter()
+const artifactPanel = inject(agentArtifactPanelKey, null)
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailError = ref('')
@@ -97,6 +99,10 @@ const detailReportPreview = computed(() => typedDetailPreview('report_preview') 
 const detailPlanPreview = computed(() => typedDetailPreview('plan_preview') as PlanPreview | null)
 
 async function openArtifact() {
+  if (artifactPanel) {
+    artifactPanel.open(props.artifact)
+    return
+  }
   detailOpen.value = true
   detailError.value = ''
   resolvedArtifact.value = null
@@ -246,6 +252,7 @@ async function runAction(actionId: string) {
       >
         {{ action.label }}
       </button>
+      <button type="button" class="artifact-card__btn" aria-label="查看成果详情" @click="openArtifact">查看详情</button>
     </div>
     <div v-else class="artifact-card__actions"><button type="button" class="artifact-card__btn" @click="artifact.kind === 'pipeline_task' ? runAction('open_pipeline_task') : openArtifact()">{{ artifact.kind === 'pipeline_task' ? '查看任务' : '查看产物' }}</button></div>
   </section>
