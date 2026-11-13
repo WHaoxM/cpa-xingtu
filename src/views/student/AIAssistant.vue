@@ -583,47 +583,71 @@ const attachmentCards = computed(() => attachments.value.map(attachment => ({
 })))
 
 const composerDraftSynchronizer = new ComposerDraftSynchronizer()
-watch([inputMessage,composerInputRef], ([text]) => {
+function composerScopeKey(): string {
+  return JSON.stringify([resolveStudentId(), agentChat.activeSessionId || ''])
+}
+
+watch([inputMessage, composerInputRef, () => resolveStudentId(), () => agentChat.activeSessionId, composerRestoring], ([text]) => {
+  const scopeKey = composerScopeKey()
   void composerDraftSynchronizer.schedule(
     () => composerInputRef.value,
     text,
-    (candidate) => candidate === inputMessage.value,
+    (candidate) => candidate === inputMessage.value && scopeKey === composerScopeKey(),
     (actualText) => {
-      if (!composerRestoring.value) inputMessage.value = actualText
+      if (!composerRestoring.value && scopeKey === composerScopeKey() && scopeKey === composerCompositionScope) {
+        inputMessage.value = actualText
+      }
     },
-  ).catch(() => {
+    () => !composerRestoring.value && scopeKey === composerScopeKey()
+      && (!composerCompositionScope || composerCompositionScope === scopeKey),
+  ).then(() => {
+    if (scopeKey === composerScopeKey() && !composerRestoring.value && !composerIsComposing()) {
+      composerCompositionScope = scopeKey
+    }
+  }).catch(() => {
     // Keep the Vue draft intact if the editor's asynchronous write fails.
     console.warn('AI composer draft sync failed')
   })
 },{flush:'post'})
 
+let composerCompositionScope = ''
 function composerIsComposing(): boolean {
-  return !!composerInputRef.value?.getSender()?.chatEditor.isComposition
+  const composing = !!composerInputRef.value?.getSender()?.chatEditor.isComposition
+  if (composing && !composerCompositionScope) composerCompositionScope = composerScopeKey()
+  return composing
 }
 
 let composerCompositionTarget: HTMLElement | null = null
-async function reconcileComposerAfterComposition() {
+async function reconcileComposerAfterComposition(scopeKey: string) {
   const sender = composerInputRef.value?.getSender()
   if (!sender) return
   await sender.nextTick()
   await sender.nextTick()
-  if (composerInputRef.value?.getSender() !== sender || sender.chatEditor.isComposition || composerRestoring.value) return
+  if (composerInputRef.value?.getSender() !== sender || sender.chatEditor.isComposition || composerRestoring.value
+    || !scopeKey || scopeKey !== composerScopeKey() || scopeKey !== composerCompositionScope) return
   const actualText = sender.getText()
   if (!composerDraftSynchronizer.shouldIgnoreChange(actualText)) inputMessage.value = actualText
 }
 
+function onComposerCompositionStart() {
+  composerCompositionScope = composerScopeKey()
+}
+
 function onComposerCompositionEnd() {
-  void reconcileComposerAfterComposition()
+  void reconcileComposerAfterComposition(composerCompositionScope)
 }
 
 watch(composerInputRef, component => {
+  composerCompositionTarget?.removeEventListener('compositionstart', onComposerCompositionStart)
   composerCompositionTarget?.removeEventListener('compositionend', onComposerCompositionEnd)
   composerCompositionTarget = component?.getSender()?.chatElement.richText || null
+  composerCompositionTarget?.addEventListener('compositionstart', onComposerCompositionStart)
   composerCompositionTarget?.addEventListener('compositionend', onComposerCompositionEnd)
 }, { flush: 'post', immediate: true })
 
 onBeforeUnmount(() => {
   composerDraftSynchronizer.cancel()
+  composerCompositionTarget?.removeEventListener('compositionstart', onComposerCompositionStart)
   composerCompositionTarget?.removeEventListener('compositionend', onComposerCompositionEnd)
   composerCompositionTarget = null
 })

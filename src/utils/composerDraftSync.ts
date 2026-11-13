@@ -24,6 +24,7 @@ export class ComposerDraftSynchronizer {
     desiredText: string,
     isCurrent: (text: string) => boolean,
     reconcileAfterComposition?: (actualText: string) => void,
+    canPreserveComposedText?: () => boolean,
   ): Promise<void> {
     const revision = ++this.revision
     this.resolveCompositionWait()
@@ -31,28 +32,45 @@ export class ComposerDraftSynchronizer {
       if (revision !== this.revision || !isCurrent(desiredText)) return
       const editor = resolveSender()?.getSender()
       if (!editor) return
-      if (!await this.waitForCompositionEnd(editor, revision, desiredText, isCurrent, reconcileAfterComposition)) return
+      if (!await this.waitForCompositionEnd(editor, revision, desiredText, isCurrent, reconcileAfterComposition, canPreserveComposedText)) return
       if (revision !== this.revision || !isCurrent(desiredText) || editor.getText() === desiredText) return
 
       this.targetText = desiredText
       this.clearing = true
       try {
-        await editor.reset({ clearHistory: true })
-        this.clearing = false
+        try {
+          await editor.reset({ clearHistory: true })
+        } finally {
+          this.clearing = false
+        }
         if (revision !== this.revision || !isCurrent(desiredText)) return
-        if (!await this.waitForCompositionEnd(editor, revision, desiredText, isCurrent, reconcileAfterComposition)) return
+        if (!await this.waitForCompositionEnd(editor, revision, desiredText, isCurrent, reconcileAfterComposition, canPreserveComposedText)) return
         if (revision !== this.revision || !isCurrent(desiredText)) return
         // reset() clears synchronously, then yields to animation frames. If
         // the user typed while it was yielding, preserve that text instead of
         // appending the old reactive draft to it.
         const liveText = editor.getText()
-        if (liveText && liveText !== desiredText) return
+        if (liveText && liveText !== desiredText) {
+          if (canPreserveComposedText?.() !== false) return
+          // If the composing text belongs to a different owner/session than
+          // the requested draft, discard it rather than carrying it across
+          // the identity boundary.
+          this.clearing = true
+          try {
+            await editor.reset({ clearHistory: true })
+          } finally {
+            this.clearing = false
+          }
+          if (revision !== this.revision || !isCurrent(desiredText)) return
+          if (!await this.waitForCompositionEnd(editor, revision, desiredText, isCurrent, reconcileAfterComposition, canPreserveComposedText)) return
+          if (revision !== this.revision || !isCurrent(desiredText)) return
+          const clearedText = editor.getText()
+          if (clearedText && clearedText !== desiredText) return
+        }
         if (desiredText) await editor.setText(desiredText)
       } finally {
-        if (revision === this.revision) {
-          this.targetText = null
-          this.clearing = false
-        }
+        this.targetText = null
+        this.clearing = false
       }
     })
     return this.queue
@@ -81,6 +99,7 @@ export class ComposerDraftSynchronizer {
     desiredText: string,
     isCurrent: (text: string) => boolean,
     reconcileAfterComposition?: (actualText: string) => void,
+    canPreserveComposedText?: () => boolean,
   ): Promise<boolean> {
     while (editor.chatEditor?.isComposition) {
       const target = editor.chatElement?.richText
@@ -107,7 +126,7 @@ export class ComposerDraftSynchronizer {
       await editor.nextTick?.()
       await editor.nextTick?.()
       if (revision !== this.revision || !isCurrent(desiredText)) return false
-      reconcileAfterComposition?.(editor.getText())
+      if (canPreserveComposedText?.() !== false) reconcileAfterComposition?.(editor.getText())
       if (revision !== this.revision || !isCurrent(desiredText)) return false
     }
     return true
