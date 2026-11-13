@@ -588,14 +588,48 @@ watch([inputMessage,composerInputRef], ([text]) => {
     () => composerInputRef.value,
     text,
     (candidate) => candidate === inputMessage.value,
+    (actualText) => {
+      if (!composerRestoring.value) inputMessage.value = actualText
+    },
   ).catch(() => {
     // Keep the Vue draft intact if the editor's asynchronous write fails.
     console.warn('AI composer draft sync failed')
   })
 },{flush:'post'})
 
+function composerIsComposing(): boolean {
+  return !!composerInputRef.value?.getSender()?.chatEditor.isComposition
+}
+
+let composerCompositionTarget: HTMLElement | null = null
+async function reconcileComposerAfterComposition() {
+  const sender = composerInputRef.value?.getSender()
+  if (!sender) return
+  await sender.nextTick()
+  await sender.nextTick()
+  if (composerInputRef.value?.getSender() !== sender || sender.chatEditor.isComposition || composerRestoring.value) return
+  const actualText = sender.getText()
+  if (!composerDraftSynchronizer.shouldIgnoreChange(actualText)) inputMessage.value = actualText
+}
+
+function onComposerCompositionEnd() {
+  void reconcileComposerAfterComposition()
+}
+
+watch(composerInputRef, component => {
+  composerCompositionTarget?.removeEventListener('compositionend', onComposerCompositionEnd)
+  composerCompositionTarget = component?.getSender()?.chatElement.richText || null
+  composerCompositionTarget?.addEventListener('compositionend', onComposerCompositionEnd)
+}, { flush: 'post', immediate: true })
+
+onBeforeUnmount(() => {
+  composerDraftSynchronizer.cancel()
+  composerCompositionTarget?.removeEventListener('compositionend', onComposerCompositionEnd)
+  composerCompositionTarget = null
+})
+
 function onSenderChange() {
-  if (composerRestoring.value) return
+  if (composerRestoring.value || composerIsComposing()) return
   const actualText = composerInputRef.value?.getModelValue().text || ''
   if (composerDraftSynchronizer.shouldIgnoreChange(actualText)) return
   inputMessage.value = actualText
@@ -603,6 +637,10 @@ function onSenderChange() {
 
 function onSenderSubmit() {
   if (composerRestoring.value) return
+  if (composerIsComposing()) {
+    sessionStartError.value = '输入法正在组合文字，请确认输入后再发送。'
+    return
+  }
   const text = composerInputRef.value?.getModelValue().text || ''
   if ((!text.trim() && !readyFileIds().length && !pendingTaskRef.value && !pendingResourceUri.value) || composerBusy.value || attachmentsBusy.value) return
   closeComposerMenu()
@@ -632,6 +670,11 @@ function onAttachmentDelete(item: { uid?: string | number }) {
 }
 
 async function prepareTask(prompt: string) {
+  if (composerIsComposing()) {
+    sessionStartError.value = '输入法正在组合文字，请确认输入后再继续。'
+    return
+  }
+  sessionStartError.value = ''
   inputMessage.value = prompt
   await nextTick()
   await composerDraftSynchronizer.flush()
@@ -775,6 +818,10 @@ async function sendMessage(
   explicitHandoff?: { handoffId: string; action: 'start' | 'answer' },
 ) {
   if (composerRestoring.value) return
+  if (composerIsComposing()) {
+    sessionStartError.value = '输入法正在组合文字，请确认输入后再发送。'
+    return
+  }
   const userMsg = (preset ?? inputMessage.value).trim()
   const fileIds = readyFileIds()
   const taskRef = pendingTaskRef.value
@@ -998,7 +1045,12 @@ function startActionPlan(handoffId: string) {
 
 async function clearChat() {
   if (composerRestoring.value) return
+  if (composerIsComposing()) {
+    sessionStartError.value = '输入法正在组合文字，请确认输入后再新建会话。'
+    return
+  }
   sessionStartError.value=''
+  onSenderChange()
   const createdSession=await agentChat.startNewConversation()
   if(!createdSession){sessionStartError.value=agentChat.sessionListError||'新会话暂时无法创建，原会话与草稿均已保留。';return}
   closeSelectionToolbar()
@@ -1033,6 +1085,11 @@ async function onSelectConversation(sessionId: string, initialRestore = false) {
     if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
     return
   }
+  if (composerIsComposing()) {
+    sessionStartError.value = '输入法正在组合文字，请确认输入后再切换会话。'
+    return
+  }
+  onSenderChange()
   clearAllTimers()
   stopAllPolls()
   legacySendSequence++
