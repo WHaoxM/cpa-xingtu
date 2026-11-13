@@ -4,33 +4,69 @@ import {useRouter} from 'vue-router'
 import {useAgentTaskStore} from '@/stores/agentTask'
 import {useUserStore} from '@/stores/user'
 import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
+import {readTaskEvents} from '@/api/agentTask'
 import {renderMarkdown} from '@/utils/markdown'
-import {latestAgentRunMessage} from './agentRunEventModel'
+import {appendContiguousAgentRunEvents, latestAgentRunMessage} from './agentRunEventModel'
+import type {AgentRunEvent} from '@/api/agentTask'
 
 type Source={title:string;url:string|null;published_at?:string|null}
-type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';progress_run_id?:string|null;retryable:boolean;result:{analysis:string;sources:Source[]}|null}
+type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';progress_run_id?:string|null;progress_message_run_id?:string|null;retryable:boolean;result:{analysis:string;sources:Source[]}|null}
 type View={items:Item[];has_more:boolean}
 const task=useAgentTaskStore(),user=useUserStore(),router=useRouter()
 const view=ref<View|null>(null),error=ref(false)
 const retrying=ref<string[]>([]),retryError=ref('')
 const owner=computed(()=>user.currentUser?.id||'')
 let generation=0,timer:ReturnType<typeof setTimeout>|undefined,alive=true
-const progressTimelineRequests=new Set<string>()
+const progressTimelineRequests=new Set<string>(),progressTimelineCursors=new Map<string,number>()
+const progressMessages=ref<Record<string,string>>({})
 function stop(){if(timer)clearTimeout(timer);timer=undefined}
-function ensureProgressTimelines(items:Item[]){
+async function readProgressTimeline(runId:string,expected:number,session:string,account:string){
+  if(progressTimelineRequests.has(runId))return
+  progressTimelineRequests.add(runId)
+  let cursor=progressTimelineCursors.get(runId)||0
+  try{
+    for(let pageNumber=0;pageNumber<50;pageNumber++){
+      const response=await readTaskEvents(runId,cursor,200)
+      if(!alive||expected!==generation||task.sessionId!==session||owner.value!==account)return
+      const page=response.data
+      if(!page||page.run?.run_id!==runId||!Number.isInteger(page.cursor)||!Number.isInteger(page.latest_seq))
+        throw Error('职业分析进度记录不匹配')
+      const incoming=Array.isArray(page.events)?page.events as AgentRunEvent[]:[]
+      const appended=appendContiguousAgentRunEvents([],cursor,incoming)
+      if(appended.gap||page.cursor!==appended.cursor)throw Error('职业分析进度记录不连续')
+      const message=latestAgentRunMessage(incoming)
+      if(message)progressMessages.value={...progressMessages.value,[runId]:message}
+      cursor=appended.cursor
+      if(!page.has_more){
+        if(cursor<page.latest_seq)throw Error('职业分析进度记录尚未完整读取')
+        progressTimelineCursors.set(runId,cursor)
+        return
+      }
+      if(!incoming.length||pageNumber===49)throw Error('职业分析进度记录分页没有前进')
+    }
+  }catch{
+    // This is a user-scoped, read-only progress projection; the analysis card
+    // continues polling its authoritative status and can retry progress later.
+  }finally{progressTimelineRequests.delete(runId)}
+}
+function ensureProgressTimelines(items:Item[],expected:number,session:string,account:string){
   for(const item of items){
     const runId=item.status==='generating'?item.progress_run_id||'':''
-    if(!runId||progressTimelineRequests.has(runId))continue
-    const canRead=runId===task.activeRunId||!!task.context?.turns?.some(turn=>turn.run_id===runId)
-    if(!canRead)continue
-    progressTimelineRequests.add(runId)
-    void task.loadAgentRunTimeline(runId)
+    if(!runId)continue
+    // The market-analysis response binds this task to the authenticated
+    // owner's session. The events endpoint independently enforces ownership.
+    if(!progressTimelineRequests.has(runId))void readProgressTimeline(runId,expected,session,account)
+    const messageRunId=item.progress_message_run_id||''
+    const canReadMessageRun=messageRunId===task.activeRunId||!!task.context?.turns?.some(turn=>turn.run_id===messageRunId)
+    if(messageRunId&&canReadMessageRun)void task.loadAgentRunTimeline(messageRunId)
   }
 }
 function progressLabel(item:Item){
   const runId=item.status==='generating'?item.progress_run_id||'':''
-  const message=runId?latestAgentRunMessage(task.runTimelineById[runId]?.events||[]):''
-  return message||'正在生成分析…'
+  const messageRunId=item.status==='generating'?item.progress_message_run_id||'':''
+  return (runId&&progressMessages.value[runId])
+    ||(messageRunId&&latestAgentRunMessage(task.runTimelineById[messageRunId]?.events||[]))
+    ||'正在生成分析…'
 }
 async function read(expected:number,session:string,account:string){
   stop()
@@ -39,7 +75,7 @@ async function read(expected:number,session:string,account:string){
     if(!alive||expected!==generation||task.sessionId!==session||owner.value!==account)return
     if(!response.data)throw Error('missing data')
     view.value=response.data;error.value=false
-    ensureProgressTimelines(view.value.items)
+    ensureProgressTimelines(view.value.items,expected,session,account)
     if(view.value.items.some(item=>item.status==='generating'))timer=setTimeout(()=>void read(expected,session,account),2500)
   }catch{
     if(alive&&expected===generation&&task.sessionId===session&&owner.value===account)error.value=true
@@ -49,7 +85,7 @@ watch(()=>[task.sessionId,owner.value,task.activeRunId,task.busy,task.runControl
   ([session,account],previous)=>{
     generation++;stop()
     if(!session||!account){view.value=null;error.value=false;retryError.value='';return}
-    if(previous&&(previous[0]!==session||previous[1]!==account)){view.value=null;error.value=false;retryError.value='';progressTimelineRequests.clear()}
+    if(previous&&(previous[0]!==session||previous[1]!==account)){view.value=null;error.value=false;retryError.value='';progressTimelineRequests.clear();progressTimelineCursors.clear();progressMessages.value={}}
     void read(generation,String(session),String(account))
   },{immediate:true})
 onBeforeUnmount(()=>{alive=false;generation++;stop()})
@@ -72,6 +108,7 @@ async function retry(item:Item){
     if(!alive||task.sessionId!==session||owner.value!==account)return
     if(expected!==generation){void read(generation,session,account);return}
     view.value=response.data;error.value=false
+    ensureProgressTimelines(view.value.items,expected,session,account)
     stop()
     if(view.value.items.some(row=>row.status==='generating'))timer=setTimeout(()=>void read(expected,session,account),2500)
   }catch{
