@@ -13,7 +13,7 @@ const closeButtonRef = ref<HTMLButtonElement>()
 const detail = ref<AgentArtifactDetail | null>(null)
 const detailLoading = ref(false)
 const detailUnavailable = ref(false)
-const panelWidth = ref(440)
+const panelWidth = ref(640)
 const narrowLayout = ref(false)
 let requestSequence = 0
 let resizeStart: { pointerX: number; width: number } | null = null
@@ -122,15 +122,16 @@ watch(() => props.artifact.artifact_id, async (artifactId) => {
 }, { immediate: true })
 
 function updateLayout() {
-  narrowLayout.value = window.matchMedia('(max-width: 1050px)').matches
+  narrowLayout.value = window.matchMedia('(max-width: 767px)').matches
+  if (!narrowLayout.value) panelWidth.value = clampWidth(panelWidth.value)
 }
 
 function maxPanelWidth(): number {
-  return Math.max(320, Math.min(760, window.innerWidth - 360))
+  return Math.max(480, Math.min(960, window.innerWidth - 704))
 }
 
 function clampWidth(width: number): number {
-  return Math.max(320, Math.min(maxPanelWidth(), width))
+  return Math.max(480, Math.min(maxPanelWidth(), width))
 }
 
 function resizePointerDown(event: PointerEvent) {
@@ -185,8 +186,21 @@ function trapPanelFocus(event: KeyboardEvent) {
 
 onMounted(() => {
   updateLayout()
+  let restoredWidth = false
+  try {
+    const savedWidth = Number(window.sessionStorage.getItem('agent-artifact-panel-width'))
+    if (Number.isFinite(savedWidth) && savedWidth >= 480) {
+      panelWidth.value = clampWidth(savedWidth)
+      restoredWidth = true
+    }
+  } catch { /* Optional panel sizing preference. */ }
+  if (!restoredWidth) panelWidth.value = clampWidth(640)
   window.addEventListener('resize', updateLayout)
   void nextTick(() => closeButtonRef.value?.focus())
+})
+
+watch(panelWidth, width => {
+  try { window.sessionStorage.setItem('agent-artifact-panel-width', String(width)) } catch { /* Optional panel sizing preference. */ }
 })
 
 onBeforeUnmount(() => {
@@ -305,7 +319,7 @@ onBeforeUnmount(() => {
   position: relative;
   z-index: 4;
   flex: 0 0 auto;
-  width: 440px;
+  width: 640px;
   height: 100%;
   background: var(--color-surface);
 }
@@ -394,7 +408,7 @@ onBeforeUnmount(() => {
 .agent-artifact-panel__updated { margin: 16px 0 0; color: var(--color-text-muted); font-size: 11px; }
 .agent-artifact-panel__footer { padding: 12px 20px; border-top: 1px solid var(--color-border); color: var(--color-text-muted); font-size: 11px; line-height: 1.5; }
 
-@media (max-width: 1050px) {
+@media (max-width: 1160px) {
   .agent-artifact-layer { position: absolute; inset: 0; z-index: 10; width: auto !important; background: transparent; }
   .agent-artifact-layer__scrim { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: rgba(18, 25, 34, .26); cursor: pointer; }
   .agent-artifact-panel { position: absolute; inset: 0 0 0 auto; width: min(72vw, 680px) !important; max-width: calc(100vw - 48px); box-shadow: -12px 0 28px rgba(24, 32, 42, .18); }

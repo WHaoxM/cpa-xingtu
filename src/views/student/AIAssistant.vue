@@ -8,11 +8,13 @@ import AgentStreamAnswer from '@/components/agent/AgentStreamAnswer.vue'
 import RunInteractionCard from '@/components/agent/RunInteractionCard.vue'
 import ConversationQueue from '@/components/agent/ConversationQueue.vue'
 import AgentArtifactPanel from '@/components/agent/AgentArtifactPanel.vue'
+import WorkbenchSidebar from '@/components/agent/WorkbenchSidebar.vue'
+import PromptBar from '@/components/agent/PromptBar.vue'
 import SelectionActionToolbar from '@/components/agent/SelectionActionToolbar.vue'
 import { agentArtifactPanelKey } from '@/composables/agentArtifactPanel'
 import { useRouter, useRoute } from 'vue-router'
 import { Icon } from '@iconify/vue'
-import { Attachments, FilesCard, Bubble, Conversations, Prompts, Thinking, Welcome, XSender } from 'vue-element-plus-x'
+import { Attachments, FilesCard, Bubble, Prompts, Thinking, Welcome, XSender } from 'vue-element-plus-x'
 import { useLearningStore, useAgentChatStore, useUserStore } from '@/stores'
 import { useResumeStore } from '@/stores/resume'
 import { usePageEntrance } from '@/composables/usePageEntrance'
@@ -234,6 +236,7 @@ function prepareSelectionPrompt(instruction: string) {
 watch(() => agentChat.activeSessionId, (sessionId, previousSessionId) => {
   if (sessionId === previousSessionId) return
   closeSelectionToolbar()
+  closeMentionMenu()
   closeArtifactPanel(false)
 })
 function refreshTaskRunMessage(runId: string): void {
@@ -360,6 +363,9 @@ const composerMenuOpen = ref(false)
 const composerMenuSection = ref<'main' | 'experts' | 'mode'>('main')
 const modeMenuRef = ref<HTMLDivElement>()
 const expertSearch = ref('')
+const mentionOpen = ref(false)
+const mentionQuery = ref('')
+const mentionActiveIndex = ref(0)
 const capabilityConstraints:Record<string,string>={'career-coach':'career_exploration','resume-editor':'resume_preparation','learning-mentor':'practice_review'}
 const quickExperts = computed(() => workspaceExperts.filter(expert => (!unifiedConversationEnabled||!!capabilityConstraints[expert.id])&&(
   !expertSearch.value.trim() || [expert.name, expert.byline, ...expert.tags]
@@ -367,7 +373,103 @@ const quickExperts = computed(() => workspaceExperts.filter(expert => (!unifiedC
 )).map(expert=>unifiedConversationEnabled&&expert.id==='learning-mentor'
   ?{...expert,name:'实践复盘',byline:'复盘已关联的实践记录'}:expert))
 
+type ComposerMentionOption = {
+  key: string
+  kind: 'capability' | 'attachment' | 'reference'
+  label: string
+  detail: string
+  expert?: WorkspaceExpert
+}
+const composerMentionOptions = computed<ComposerMentionOption[]>(() => {
+  const query = mentionQuery.value.trim().toLocaleLowerCase()
+  const options: ComposerMentionOption[] = [
+    ...(unifiedConversationEnabled ? quickExperts.value.map(expert => ({
+      key: `capability:${expert.id}`,
+      kind: 'capability' as const,
+      label: expert.name,
+      detail: expert.byline,
+      expert,
+    })) : []),
+    ...attachments.value.filter(file => file.status === 'ready').map(file => ({
+      key: `attachment:${file.id}`,
+      kind: 'attachment' as const,
+      label: file.name,
+      detail: '已选附件',
+    })),
+    ...(pendingResourceUri.value ? [{
+      key: `reference:${pendingResourceUri.value}`,
+      kind: 'reference' as const,
+      label: pendingResourceLabel.value,
+      detail: '本轮已关联资料',
+    }] : []),
+  ]
+  return options.filter(option => !query || `${option.label} ${option.detail}`.toLocaleLowerCase().includes(query))
+})
+
+function closeMentionMenu(): void {
+  mentionOpen.value = false
+  mentionQuery.value = ''
+  mentionActiveIndex.value = 0
+}
+
+function updateMentionMenu(text: string): void {
+  const at = text.lastIndexOf('@')
+  const previousCharacter = at > 0 ? text[at - 1] ?? '' : ''
+  if (at < 0 || (at > 0 && !/\s/u.test(previousCharacter))) {
+    closeMentionMenu()
+    return
+  }
+  const suffix = text.slice(at + 1)
+  if (/\s/u.test(suffix)) {
+    closeMentionMenu()
+    return
+  }
+  mentionQuery.value = suffix.replace(/^"|"$/gu, '')
+  mentionOpen.value = true
+  mentionActiveIndex.value = 0
+}
+
+function selectComposerMention(option: ComposerMentionOption): void {
+  if (composerReadOnly.value) return
+  const at = inputMessage.value.lastIndexOf('@')
+  const previousCharacter = at > 0 ? inputMessage.value[at - 1] ?? '' : ''
+  if (at < 0 || (at > 0 && !/\s/u.test(previousCharacter))) {
+    closeMentionMenu()
+    return
+  }
+  inputMessage.value = `${inputMessage.value.slice(0, at)}@${option.label} `
+  if (option.kind === 'capability' && option.expert) chooseExpert(option.expert)
+  else closeMentionMenu()
+  void nextTick(() => composerInputRef.value?.focus())
+}
+
+function onComposerKeydown(event: KeyboardEvent): void {
+  if (!mentionOpen.value) return
+  const options = composerMentionOptions.value
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    closeMentionMenu()
+    return
+  }
+  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && options.length) {
+    event.preventDefault()
+    event.stopPropagation()
+    const delta = event.key === 'ArrowDown' ? 1 : -1
+    mentionActiveIndex.value = (mentionActiveIndex.value + delta + options.length) % options.length
+    return
+  }
+  if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+    const option = options[mentionActiveIndex.value]
+    if (!option) return
+    event.preventDefault()
+    event.stopPropagation()
+    selectComposerMention(option)
+  }
+}
+
 function toggleComposerMenu() {
+  closeMentionMenu()
   composerMenuOpen.value = !composerMenuOpen.value
   composerMenuSection.value = 'main'
   expertSearch.value = ''
@@ -375,6 +477,7 @@ function toggleComposerMenu() {
 
 function openModeMenu() {
   if (loading.value || composerRestoring.value) return
+  closeMentionMenu()
   composerMenuOpen.value = true
   composerMenuSection.value = 'mode'
   void nextTick(() => modeMenuRef.value?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus())
@@ -382,6 +485,7 @@ function openModeMenu() {
 
 function closeComposerMenu() {
   const restoreFocus = composerMenuOpen.value && composerMenuSection.value === 'mode'
+  closeMentionMenu()
   composerMenuOpen.value = false
   composerMenuSection.value = 'main'
   if (restoreFocus) void nextTick(() => composerInputRef.value?.focus())
@@ -560,9 +664,7 @@ const promptItems = [
   },
 ]
 
-const conversationSearch = ref('')
 const conversationItems = computed(() => {
-  const query = conversationSearch.value.trim().toLocaleLowerCase()
   return agentChat.sidebarItems
     .map(conversation => ({
       ...conversation,
@@ -570,7 +672,6 @@ const conversationItems = computed(() => {
       label: displayUserText(conversation.title || '') || '新对话',
       disabled: (loading.value&&!unifiedConversationEnabled) || agentChat.switching,
     }))
-    .filter(conversation => !query || conversation.label.toLocaleLowerCase().includes(query))
 })
 
 const attachmentCards = computed(() => attachments.value.map(attachment => ({
@@ -626,7 +727,10 @@ async function reconcileComposerAfterComposition(scopeKey: string) {
   if (composerInputRef.value?.getSender() !== sender || sender.chatEditor.isComposition || composerRestoring.value
     || !scopeKey || scopeKey !== composerScopeKey() || scopeKey !== composerCompositionScope) return
   const actualText = sender.getText()
-  if (!composerDraftSynchronizer.shouldIgnoreChange(actualText)) inputMessage.value = actualText
+  if (!composerDraftSynchronizer.shouldIgnoreChange(actualText)) {
+    inputMessage.value = actualText
+    updateMentionMenu(actualText)
+  }
 }
 
 function onComposerCompositionStart() {
@@ -657,6 +761,7 @@ function onSenderChange() {
   const actualText = composerInputRef.value?.getModelValue().text || ''
   if (composerDraftSynchronizer.shouldIgnoreChange(actualText)) return
   inputMessage.value = actualText
+  updateMentionMenu(actualText)
 }
 
 function onSenderSubmit() {
@@ -683,6 +788,11 @@ function onPromptClick(item: { key: string | number }) {
 
 function onConversationChange(item: { sessionId?: string }) {
   if (item.sessionId) void onSelectConversation(item.sessionId)
+}
+
+function onSidebarNavigate(view: 'chat' | 'experts') {
+  workspaceView.value = view
+  closeComposerMenu()
 }
 
 function onConversationMenuCommand(command: string | number | object, item: { sessionId?: string }) {
@@ -1079,7 +1189,6 @@ async function clearChat() {
   if(!createdSession){sessionStartError.value=agentChat.sessionListError||'新会话暂时无法创建，原会话与草稿均已保留。';return}
   closeSelectionToolbar()
   closeArtifactPanel(false)
-  conversationSearch.value = ''
   legacySendSequence++
   clearAllTimers()
   stopAllPolls()
@@ -1143,17 +1252,6 @@ async function onDeleteConversation(sessionId: string, e?: Event) {
   e?.stopPropagation()
   if (loading.value) return
   await agentChat.removeConversation(sessionId)
-}
-
-function formatSessionTime(iso?: string): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return String(iso).slice(5, 16)
-  const mm = `${d.getMonth() + 1}`.padStart(2, '0')
-  const dd = `${d.getDate()}`.padStart(2, '0')
-  const hh = `${d.getHours()}`.padStart(2, '0')
-  const mi = `${d.getMinutes()}`.padStart(2, '0')
-  return `${mm}-${dd} ${hh}:${mi}`
 }
 
 function openFilePicker() {
@@ -1239,67 +1337,21 @@ function displayThinkingParas(thinking: string): string[] {
 <template>
   <div ref="pageRef" class="ai-page page page--compact">
     <div class="ai-shell" :class="{ 'ai-shell--with-rail': sidebarOpen, 'ai-shell--with-artifact': !!activeArtifact }">
-      <aside v-if="sidebarOpen" class="ai-rail" aria-label="会话列表">
-        <button type="button" class="ai-rail__brand" aria-label="返回职导星图首页" @click="router.push('/app/dashboard')">
-          <AgentMark :size="28" /><span><strong>职导星图</strong><small>Agent 工作台</small></span><Icon icon="lucide:arrow-up-right" :width="14" />
-        </button>
-        <div class="ai-rail__head">
-          <button type="button" class="ai-rail__new" :disabled="(loading&&!unifiedConversationEnabled) || composerRestoring || agentChat.switching" @click="clearChat">
-            <Icon icon="lucide:plus" :width="14" />
-            <span>新任务</span>
-          </button>
-          <button
-            type="button"
-            class="ai-rail__collapse"
-            title="收起会话栏"
-            @click="sidebarOpen = false"
-          >
-            <Icon icon="lucide:panel-left-close" :width="15" />
-          </button>
-        </div>
-        <nav class="ai-rail__nav" aria-label="工作台导航">
-          <button type="button" :disabled="loading" :class="{ 'is-active': workspaceView === 'chat' }" @click="workspaceView = 'chat'; closeComposerMenu()"><Icon icon="lucide:message-square" :width="16" />对话</button>
-          <button type="button" :disabled="loading&&!unifiedConversationEnabled" :class="{ 'is-active': workspaceView === 'experts' }" @click="openExpertDirectory"><Icon icon="lucide:users-round" :width="16" />{{unifiedConversationEnabled?'可用能力':'专家与协作组'}}</button>
-        </nav>
-        <div class="ai-rail__search">
-          <Icon icon="lucide:search" :width="15" aria-hidden="true" />
-          <input v-model="conversationSearch" type="search" aria-label="按标题搜索历史会话" placeholder="搜索会话标题" />
-          <button v-if="conversationSearch" type="button" aria-label="清空会话搜索" @click="conversationSearch = ''"><Icon icon="lucide:x" :width="13" /></button>
-        </div>
-        <span class="ai-rail__section-label">最近对话</span>
-        <p v-if="agentChat.sessionListError" class="ai-session-error" role="alert">
-          {{ agentChat.sessionListError }}
-          <button type="button" @click="agentChat.bootstrap()">重试读取</button>
-        </p>
-        <div class="ai-rail__list">
-          <Conversations
-            v-if="conversationItems.length"
-            class="ai-rail__conversations"
-            :items="conversationItems"
-            :active="agentChat.activeSessionId || undefined"
-            row-key="sessionId"
-            label-key="label"
-            :style="{ width: '100%', height: '100%', backgroundColor: 'var(--chat-rail-bg)', boxShadow: 'none', padding: '0' }"
-            :items-style="{ margin: '0 4px', padding: '9px 10px' }"
-            :items-hover-style="{ backgroundColor: 'var(--color-surface)' }"
-            :items-active-style="{ backgroundColor: 'color-mix(in srgb, var(--color-primary) 10%, var(--color-surface))' }"
-            :menu="[{ key: 'delete', label: '删除会话', command: 'delete', disabled: loading }]"
-            show-built-in-menu
-            :show-tooltip="true"
-            @change="onConversationChange"
-            @menu-command="onConversationMenuCommand"
-          >
-            <template #label="{ item }">
-              <span class="ai-rail__item-main">
-                <span class="ai-rail__title">{{ item.label }}</span>
-                <span class="ai-rail__time">{{ formatSessionTime(item.updatedAt) }}</span>
-              </span>
-            </template>
-          </Conversations>
-          <p v-if="!agentChat.sidebarItems.length && !agentChat.sessionListError" class="ai-rail__empty">暂无历史会话</p>
-          <p v-else-if="agentChat.sidebarItems.length && !conversationItems.length" class="ai-rail__empty">没有匹配的会话标题</p>
-        </div>
-      </aside>
+      <WorkbenchSidebar
+        v-if="sidebarOpen"
+        :items="conversationItems"
+        :active-session-id="agentChat.activeSessionId || ''"
+        :session-list-error="agentChat.sessionListError"
+        :busy="(loading && !unifiedConversationEnabled) || composerRestoring"
+        :switching="agentChat.switching"
+        :view="workspaceView"
+        @home="router.push('/app/dashboard')"
+        @new-chat="clearChat"
+        @select="onConversationChange"
+        @delete="item => onConversationMenuCommand('delete', item)"
+        @navigate="onSidebarNavigate"
+        @retry="agentChat.bootstrap()"
+      />
 
       <button
         v-if="sidebarOpen"
@@ -1357,7 +1409,7 @@ function displayThinkingParas(thinking: string): string[] {
       <div ref="messagesContainer" class="ai-messages" :class="{ 'ai-messages--empty': isEmptyChat }" @scroll="closeSelectionToolbar">
         <template v-if="isInitialState">
           <div class="welcome">
-            <GlowCloud v-if="isEmptyChat" class="welcome__companion" />
+            <GlowCloud v-if="isEmptyChat" class="welcome__companion" :background="true" />
             <Welcome
               class="welcome__component"
               variant="borderless"
@@ -1546,7 +1598,7 @@ function displayThinkingParas(thinking: string): string[] {
           </template>
       </div>
 
-      <div class="ai-composer" @keydown.esc="closeComposerMenu">
+      <PromptBar class="ai-composer" label="对话输入" @keydown.capture="onComposerKeydown" @keydown.esc="closeComposerMenu">
         <ConversationQueue v-if="unifiedConversationEnabled" class="ai-composer__queue" :items="task.context?.inbox||[]" :paused="task.context?.queue_paused"
             :busy="task.inboxBusy" :error="task.inboxError" @edit="(id,text)=>task.mutateInbox('edit',id,text)"
             @remove="id=>task.mutateInbox('remove',id)" @resume="task.mutateInbox('continue')" @refresh="task.refreshInbox" />
@@ -1591,6 +1643,24 @@ function displayThinkingParas(thinking: string): string[] {
           </template>
         </Attachments>
 
+        <div v-if="mentionOpen" class="composer-mention-menu" role="listbox" aria-label="可指定的能力和资料">
+          <p class="composer-mention-menu__heading">指定本轮能力或已关联资料</p>
+          <button
+            v-for="(option, index) in composerMentionOptions"
+            :key="option.key"
+            type="button"
+            role="option"
+            :aria-selected="index === mentionActiveIndex"
+            :class="{ 'is-active': index === mentionActiveIndex }"
+            @mousedown.prevent
+            @click="selectComposerMention(option)"
+          >
+            <Icon :icon="option.kind === 'capability' ? 'lucide:sparkles' : 'lucide:file-text'" :width="15" />
+            <span class="composer-mention-menu__copy"><strong>{{ option.label }}</strong><small>{{ option.detail }}</small></span>
+            <span v-if="option.kind === 'capability'" class="composer-mention-menu__kind">能力</span>
+          </button>
+          <p v-if="!composerMentionOptions.length" class="composer-mention-menu__empty">目前没有匹配的可用能力或已关联资料。</p>
+        </div>
         <div class="ai-composer__box" :class="{ 'is-disabled': composerReadOnly }" :aria-busy="composerBusy || composerRestoring">
           <p v-if="composerRestoring" class="ai-task-reference" role="status">正在恢复对话，稍后即可继续输入。</p>
           <p v-if="sessionStartError" class="ai-task-reference" role="alert">{{ sessionStartError }}</p>
@@ -1682,7 +1752,7 @@ function displayThinkingParas(thinking: string): string[] {
             <button v-if="!unifiedConversationEnabled" type="button" class="composer-menu__all" @click="openExpertDirectory"><Icon icon="lucide:arrow-up-right" :width="15" />浏览全部专家</button>
           </template>
         </div>
-      </div>
+      </PromptBar>
       </template>
       </div>
       <AgentArtifactPanel v-if="activeArtifact" :artifact="activeArtifact" @close="closeArtifactPanel()" />
@@ -1700,7 +1770,7 @@ function displayThinkingParas(thinking: string): string[] {
 
 <style scoped>
 .ai-file-transfer{position:relative;display:inline-flex;margin-right:10px}
-.ai-composer__queue{max-width:912px;margin:0 auto 10px}
+.ai-composer__queue{max-width:720px;margin:0 auto 10px}
 .reasoning-load{font:inherit;font-size:12px;background:transparent;border:0;padding:6px 0;color:var(--color-text-muted);cursor:pointer;text-align:left}
 .ai-file-transfer__remove{position:absolute;right:0;top:0;display:grid;place-items:center;min-width:36px;min-height:36px;border:1px solid var(--color-border);border-radius:50%;background:var(--color-surface);color:var(--color-text);cursor:pointer;z-index:1;touch-action:manipulation}
 .ai-file-transfer__remove:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}
@@ -2032,17 +2102,22 @@ function displayThinkingParas(thinking: string): string[] {
   justify-content: center;
 }
 
+.ai-main--empty { overflow: hidden; }
 .ai-main--empty .ai-message-area { flex: 1 1 auto; min-height: 0; margin-top: 0; }
-.ai-main--empty .ai-messages { flex: 1 1 auto; min-height: 0; overflow-y: auto; width: 100%; padding-bottom: 24px; box-sizing: border-box; }
-.ai-main--empty .ai-composer { width: 100%; flex: 0 0 auto; margin: 0; padding-top: 12px; box-sizing: border-box; }
-.ai-main--empty .ai-composer__box { max-width: 940px; }
+.ai-main--empty .ai-messages { position: absolute; inset: 52px 0 0; display: block; min-height: 0; overflow-y: auto; width: 100%; padding: 0; box-sizing: border-box; }
+.ai-main--empty .ai-composer { position: absolute; z-index: 2; top: calc(50% + 106px); left: 0; right: 0; width: 100%; margin: 0; padding: 12px 20px 16px; background: transparent; box-sizing: border-box; transform: translateY(-50%); }
+.ai-main--empty .ai-composer__box { max-width: 720px; }
 .ai-main--empty .ai-composer__input { min-height: 94px; }
 
 .welcome {
-  width: min(820px, 100%);
-  margin: 0 auto;
+  position: absolute;
+  top: calc(50% - 132px);
+  left: 50%;
+  width: min(720px, 100%);
+  margin: 0;
   text-align: center;
-  padding: 24px 4px 36px;
+  padding: 0 4px;
+  transform: translate(-50%, -50%);
 }
 .welcome__companion { width: clamp(92px, 17vw, 138px); margin: 0 auto -4px; }
 
@@ -2082,7 +2157,7 @@ function displayThinkingParas(thinking: string): string[] {
 }
 
 .msg-list {
-  max-width: 940px;
+  max-width: 720px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -2578,17 +2653,28 @@ function displayThinkingParas(thinking: string): string[] {
   background: var(--color-surface);
 }
 
-.ai-composer__context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 940px; min-height: 36px; margin: 0 auto 6px; }
+.ai-composer__context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 720px; min-height: 36px; margin: 0 auto 6px; }
 .ai-composer__mode-hint { flex: 1 1 180px; min-width: 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
-.ai-composer__hint { max-width: 940px; margin: 8px auto 0; min-height: 18px; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; text-align: center; }
+.ai-composer__hint { max-width: 720px; margin: 8px auto 0; min-height: 18px; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; text-align: center; }
 
-.selected-expert { display: flex; align-items: center; gap: 7px; max-width: 940px; margin: 0 auto 9px; color: var(--color-primary); font-size: 12px; font-weight: 700; }
+.selected-expert { display: flex; align-items: center; gap: 7px; max-width: 720px; margin: 0 auto 9px; color: var(--color-primary); font-size: 12px; font-weight: 700; }
 .selected-expert small { color: var(--color-text-muted); font-size: 10px; font-weight: 400; }
 .selected-expert button { display: grid; place-items: center; width: 23px; height: 23px; border: 0; border-radius: 5px; background: transparent; color: var(--color-text-muted); cursor: pointer; }
 .selected-expert button:hover { background: var(--chat-rail-bg); }
 .icon-btn--plus { border-radius: 50%; background: var(--chat-rail-bg); color: var(--color-text); }
 .composer-menu-backdrop { position: fixed; inset: 0; z-index: 9; border: 0; background: transparent; cursor: default; }
 .composer-menu { position: absolute; z-index: 10; left: max(20px, calc(50% - 470px)); bottom: 80px; width: min(245px, calc(100vw - 34px)); max-height: min(380px, calc(100dvh - 110px)); overflow-y: auto; padding: 7px; border: 1px solid var(--color-border); border-radius: 13px; background: var(--color-surface); box-shadow: var(--shadow-lg); transform-origin: bottom left; animation: composer-menu-in 160ms cubic-bezier(.2,.7,.25,1) both; }
+.composer-mention-menu { position: absolute; z-index: 12; left: max(20px, calc(50% - 360px)); bottom: 78px; width: min(320px, calc(100vw - 34px)); max-height: min(320px, calc(100dvh - 130px)); overflow-y: auto; padding: 6px; border: 1px solid color-mix(in srgb, var(--color-border) 80%, var(--color-text) 20%); border-radius: 12px; background: var(--color-surface); box-shadow: var(--shadow-lg); transform-origin: bottom left; animation: composer-menu-in 160ms cubic-bezier(.2,.7,.25,1) both; }
+.composer-mention-menu__heading { margin: 0; padding: 7px 9px 6px; color: var(--color-text-muted); font-size: 10px; font-weight: 700; letter-spacing: .06em; }
+.composer-mention-menu button { display: flex; width: 100%; min-height: 40px; align-items: center; gap: 9px; padding: 6px 9px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text); text-align: left; font: inherit; cursor: pointer; }
+.composer-mention-menu button:hover, .composer-mention-menu button.is-active { background: var(--chat-rail-bg); }
+.composer-mention-menu button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.composer-mention-menu button > svg { flex: 0 0 auto; color: var(--color-text-muted); }
+.composer-mention-menu__copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
+.composer-mention-menu__copy strong { overflow: hidden; font-size: 12px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.composer-mention-menu__copy small { overflow: hidden; color: var(--color-text-muted); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.composer-mention-menu__kind { flex: 0 0 auto; color: var(--color-text-muted); font-size: 10px; }
+.composer-mention-menu__empty { margin: 4px 8px 7px; color: var(--color-text-muted); font-size: 11px; line-height: 1.5; }
 .composer-menu--wide { width: min(305px, calc(100vw - 34px)); }
 .composer-menu--mode { bottom: calc(100% - 8px); width: min(300px, calc(100vw - 34px)); }
 .composer-menu__label { display: block; padding: 7px 9px 6px; color: var(--color-text-muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
@@ -2612,7 +2698,7 @@ function displayThinkingParas(thinking: string): string[] {
 .composer-menu .composer-menu__all { margin-top: 5px; border-top: 1px solid var(--color-border); border-radius: 0; color: var(--color-primary); }
 
 .ai-composer__box {
-  max-width: 940px;
+  max-width: 720px;
   margin: 0 auto;
   border: 1px solid color-mix(in srgb, var(--color-border) 88%, #8f877c 12%);
   border-radius: 20px;
@@ -2632,7 +2718,7 @@ function displayThinkingParas(thinking: string): string[] {
 .ai-composer__sender :deep(.elx-x-sender__updown-action-list) { min-height: 42px; align-items: center; }
 .ai-composer__sender :deep(.elx-x-sender__prefix) { padding-left: 0; }
 .ai-composer__sender :deep(.elx-x-sender__action-list) { height: auto; }
-.ai-attachments { max-width: 940px; margin: 0 auto 7px; }
+.ai-attachments { max-width: 720px; margin: 0 auto 7px; }
 .ai-thinking { margin: 0; --elx-thinking-trigger-bg: var(--color-surface); --elx-thinking-trigger-bg-hover: var(--chat-rail-bg); --elx-thinking-trigger-border-color: var(--color-border); }
 .ai-thinking :deep(.elx-thinking__trigger) { width: auto; padding: 7px 10px; }
 .ai-thinking :deep(.elx-thinking__content) { color: var(--color-text-muted); }
@@ -2867,7 +2953,7 @@ function displayThinkingParas(thinking: string): string[] {
   .ai-main--empty .ai-messages { padding-top: 18px; }
   .ai-main--empty .ai-composer__input { min-height: 85px; }
   .welcome__shortcuts { margin-top: 18px; }
-  .composer-menu { left: 12px; bottom: 78px; }
+  .composer-menu, .composer-mention-menu { left: 12px; bottom: 78px; }
   .composer-menu--mode { left: 12px; right: auto; bottom: calc(100% - 8px); }
   .ai-composer__context { align-items: flex-start; gap: 5px 8px; }
   .ai-composer__mode-hint { font-size: 11px; }
