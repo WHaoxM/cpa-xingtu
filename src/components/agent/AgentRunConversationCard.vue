@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import type { AgentRunControlSnapshot, AgentRunEvent } from '@/api/agentTask'
 import type { AgentRunControlRequest } from './agentRunControlModel'
 import { isAgentRunActive, latestAgentRunMessage, needsAgentRunAttention, summarizeAgentRun } from './agentRunEventModel'
+import ThinkingLoader from './ThinkingLoader.vue'
+import RunProcessPanel from './RunProcessPanel.vue'
 import AgentRunControlPanel from './AgentRunControlPanel.vue'
 import AgentRunTimeline from './AgentRunTimeline.vue'
 import { canPauseTask, canResumeTask, controlRequest, statusLabel } from './agentRunControlModel'
@@ -44,10 +46,22 @@ const disclosure = ref<HTMLDetailsElement | null>(null)
 const expanded = ref(false)
 const hasUserPreference = ref(false)
 const summary = computed(() => summarizeAgentRun(props.run, props.fallbackStatus))
+const authoritativeStatus = computed(() => props.run?.status || props.fallbackStatus)
 const studentStatus = computed(() => {
-  const status = props.run?.status || props.fallbackStatus
+  const status = authoritativeStatus.value
   const message = isAgentRunActive(status) ? latestAgentRunMessage(props.events) : ''
-  return message || (status ? statusLabel(status) : '正在处理')
+  if (message) return message
+  if (status) return statusLabel(status)
+  return props.syncState === 'loading' || props.syncState === 'syncing' ? '正在读取任务状态' : '任务状态待核实'
+})
+const studentLoaderStatus = computed(() => {
+  const status = authoritativeStatus.value
+  if (status === 'completed') return 'complete'
+  if (status === 'failed' || status === 'unavailable') return 'failed'
+  if (status === 'cancelled') return 'cancelled'
+  if (needsAgentRunAttention(status) || ['partial', 'paused'].includes(status)) return 'waiting'
+  if (isAgentRunActive(status)) return 'working'
+  return 'idle'
 })
 
 function preferenceKey(): string {
@@ -92,13 +106,20 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 </script>
 
 <template>
-  <div v-if="!showDiagnostics" class="agent-run-card__student" role="status" aria-live="polite">
-    <span class="agent-run-card__indicator" :data-status="run?.status || fallbackStatus" aria-hidden="true" />
-    <span>{{ studentStatus }}</span>
-    <button v-if="interactive && run && canResumeTask(run)" type="button" :disabled="busy"
-      @click="emit('resume', { expected_revision: run.current_contract_revision })">继续任务</button>
-    <span v-if="controlError" role="alert">暂时无法继续，请稍后重试。</span>
-  </div>
+  <template v-if="!showDiagnostics">
+    <div class="agent-run-card__student">
+      <ThinkingLoader :status="studentLoaderStatus" :label="studentStatus" size="sm" variant="plain" />
+      <button v-if="interactive && run && canResumeTask(run)" type="button" :disabled="busy"
+        @click="emit('resume', { expected_revision: run.current_contract_revision })">继续任务</button>
+      <span v-if="controlError" role="alert">暂时无法继续，请稍后重试。</span>
+    </div>
+    <RunProcessPanel
+      v-if="runId"
+      :events="events"
+      :sync-state="syncState"
+      :auto-expand="isAgentRunActive(authoritativeStatus) || needsAgentRunAttention(authoritativeStatus)"
+    />
+  </template>
   <details
     v-else
     ref="disclosure"
@@ -161,7 +182,7 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 </template>
 
 <style scoped>
-.agent-run-card__student { display: flex; align-items: center; gap: 10px; min-height: 36px; color: var(--color-text-secondary, #776e62); font-size: 13px; }
+.agent-run-card__student { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 36px; color: var(--color-text-secondary, #776e62); font-size: 13px; }
 .agent-run-card__student button { min-height: 36px; padding: 5px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: inherit; font: inherit; cursor: pointer; }
 .agent-run-card {
   min-width: 0;

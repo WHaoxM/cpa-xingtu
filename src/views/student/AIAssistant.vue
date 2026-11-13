@@ -27,6 +27,8 @@ import { CURRENT_USER_ID } from '@/mock/data'
 import type { AIMessage, AIToolCall } from '@/types'
 import MessagePartsRenderer from '@/components/agent/MessagePartsRenderer.vue'
 import AgentMark from '@/components/agent/AgentMark.vue'
+import GlowCloud from '@/components/agent/GlowCloud.vue'
+import MessageActions from '@/components/agent/MessageActions.vue'
 import TaskNextActions from '@/components/agent/TaskNextActions.vue'
 import AgentRunConversationCard from '@/components/agent/AgentRunConversationCard.vue'
 import ExpertDirectory from '@/components/agent/ExpertDirectory.vue'
@@ -132,6 +134,14 @@ function taskRunFallbackStatus(message: AIMessage): string {
 }
 function isCurrentTaskRunMessage(message: AIMessage): boolean {
   return !!taskRunIdForMessage(message) && taskRunIdForMessage(message) === task.activeRunId
+}
+function messageForStudentView(message: AIMessage): AIMessage {
+  // Legacy `thinking` text has no verified public provenance. Keep it in the
+  // stored record, but never pass it into the student-facing renderer.
+  if (!message.thinking) return message
+  const visibleMessage = { ...message }
+  delete visibleMessage.thinking
+  return visibleMessage
 }
 function refreshTaskRunMessage(runId: string): void {
   if (runId === task.activeRunId) void task.refreshAgentRun()
@@ -1108,6 +1118,7 @@ function displayThinkingParas(thinking: string): string[] {
       <div ref="messagesContainer" class="ai-messages" :class="{ 'ai-messages--empty': isEmptyChat }">
         <template v-if="isInitialState">
           <div class="welcome">
+            <GlowCloud v-if="isEmptyChat" class="welcome__companion" />
             <Welcome
               class="welcome__component"
               variant="borderless"
@@ -1210,12 +1221,16 @@ function displayThinkingParas(thinking: string): string[] {
                       <MessagePartsRenderer
                         :presentation="isHttpMode ? 'student' : undefined"
                         :compact-evidence="isHttpMode"
-                        :message="msg"
+                        :message="messageForStudentView(msg)"
                         :session-id="agentChat.activeSessionId"
                         :is-streaming="msg.id === streamingMsgId"
                         :streaming-text="streamingContent"
                         @upgrade="applyUpgradeHint"
                         @action-plan-start="startActionPlan"
+                      />
+                      <MessageActions
+                        v-if="msg.status === 'done' && msg.content.trim() && msg.id !== streamingMsgId"
+                        :text="msg.content"
                       />
                       <div v-if="task.retryableFollowup?.assistantMessageId === msg.id" class="agent-followup-actions">
                         <span>原跟进仍待核对；继续操作会复用同一请求编号。</span>
@@ -1757,6 +1772,7 @@ function displayThinkingParas(thinking: string): string[] {
   text-align: center;
   padding: 24px 4px 36px;
 }
+.welcome__companion { width: clamp(92px, 17vw, 138px); margin: 0 auto -4px; }
 
 .welcome__component { display: block; text-align: center; padding: 0; }
 .welcome__component :deep(.elx-welcome__header) { justify-content: center; }
@@ -2290,8 +2306,8 @@ function displayThinkingParas(thinking: string): string[] {
   background: var(--color-surface);
 }
 
-.ai-composer__context { display: flex; align-items: center; gap: 12px; max-width: 940px; min-height: 36px; margin: 0 auto 6px; }
-.ai-composer__mode-hint { min-width: 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
+.ai-composer__context { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 940px; min-height: 36px; margin: 0 auto 6px; }
+.ai-composer__mode-hint { flex: 1 1 180px; min-width: 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
 .ai-composer__hint { max-width: 940px; margin: 8px auto 0; min-height: 18px; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; text-align: center; }
 
 .selected-expert { display: flex; align-items: center; gap: 7px; max-width: 940px; margin: 0 auto 9px; color: var(--color-primary); font-size: 12px; font-weight: 700; }
@@ -2300,12 +2316,13 @@ function displayThinkingParas(thinking: string): string[] {
 .selected-expert button:hover { background: var(--chat-rail-bg); }
 .icon-btn--plus { border-radius: 50%; background: var(--chat-rail-bg); color: var(--color-text); }
 .composer-menu-backdrop { position: fixed; inset: 0; z-index: 9; border: 0; background: transparent; cursor: default; }
-.composer-menu { position: absolute; z-index: 10; left: max(20px, calc(50% - 470px)); bottom: 80px; width: min(245px, calc(100vw - 34px)); padding: 7px; border: 1px solid var(--color-border); border-radius: 13px; background: var(--color-surface); box-shadow: var(--shadow-lg); }
+.composer-menu { position: absolute; z-index: 10; left: max(20px, calc(50% - 470px)); bottom: 80px; width: min(245px, calc(100vw - 34px)); max-height: min(380px, calc(100dvh - 110px)); overflow-y: auto; padding: 7px; border: 1px solid var(--color-border); border-radius: 13px; background: var(--color-surface); box-shadow: var(--shadow-lg); transform-origin: bottom left; animation: composer-menu-in 160ms cubic-bezier(.2,.7,.25,1) both; }
 .composer-menu--wide { width: min(305px, calc(100vw - 34px)); }
 .composer-menu--mode { bottom: calc(100% - 8px); width: min(300px, calc(100vw - 34px)); }
 .composer-menu__label { display: block; padding: 7px 9px 6px; color: var(--color-text-muted); font-size: 10px; font-weight: 700; letter-spacing: .08em; }
 .composer-menu button { display: flex; width: 100%; align-items: center; gap: 9px; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
 .composer-menu button:hover { background: var(--chat-rail-bg); }
+.composer-menu button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .composer-menu button[aria-checked='true'] { background: var(--chat-rail-bg); }
 .composer-menu button small { margin-left: auto; color: var(--color-text-muted); font-size: 10px; white-space: nowrap; }
 .composer-menu .composer-menu__mode-option { align-items: flex-start; }
@@ -2351,6 +2368,11 @@ function displayThinkingParas(thinking: string): string[] {
 .ai-composer__box:focus-within {
   border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
   box-shadow: 0 3px 12px rgb(43 36 29 / 6%), 0 0 0 2px color-mix(in srgb, var(--color-primary) 4%, transparent);
+}
+
+@keyframes composer-menu-in {
+  from { opacity: 0; transform: translateY(5px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .ai-composer__box.is-disabled { opacity: 0.85; }
@@ -2575,12 +2597,16 @@ function displayThinkingParas(thinking: string): string[] {
   .welcome__shortcuts { margin-top: 18px; }
   .composer-menu { left: 12px; bottom: 78px; }
   .composer-menu--mode { left: 12px; right: auto; bottom: calc(100% - 8px); }
-  .ai-composer__context { gap: 6px; }
+  .ai-composer__context { align-items: flex-start; gap: 5px 8px; }
   .ai-composer__mode-hint { font-size: 11px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .msg { animation: none; transition: none; }
   .send-btn__spinner { animation: none; }
+  .composer-menu { animation: none; }
+  .ai-composer__box,
+  .icon-btn,
+  .send-btn { transition: none; }
 }
 </style>
