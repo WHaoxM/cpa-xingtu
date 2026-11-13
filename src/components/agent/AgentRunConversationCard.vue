@@ -2,10 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import type { AgentRunControlSnapshot, AgentRunEvent } from '@/api/agentTask'
 import type { AgentRunControlRequest } from './agentRunControlModel'
-import { isAgentRunActive, needsAgentRunAttention, summarizeAgentRun } from './agentRunEventModel'
+import { isAgentRunActive, latestAgentRunMessage, needsAgentRunAttention, summarizeAgentRun } from './agentRunEventModel'
 import AgentRunControlPanel from './AgentRunControlPanel.vue'
 import AgentRunTimeline from './AgentRunTimeline.vue'
-import { canResumeTask, statusLabel } from './agentRunControlModel'
+import { canPauseTask, canResumeTask, controlRequest, statusLabel } from './agentRunControlModel'
 
 const props = withDefaults(defineProps<{
   ownerKey: string
@@ -44,6 +44,11 @@ const disclosure = ref<HTMLDetailsElement | null>(null)
 const expanded = ref(false)
 const hasUserPreference = ref(false)
 const summary = computed(() => summarizeAgentRun(props.run, props.fallbackStatus))
+const studentStatus = computed(() => {
+  const status = props.run?.status || props.fallbackStatus
+  const message = isAgentRunActive(status) ? latestAgentRunMessage(props.events) : ''
+  return message || (status ? statusLabel(status) : '正在处理')
+})
 
 function preferenceKey(): string {
   return `agent-run-details:${encodeURIComponent(props.ownerKey)}:${encodeURIComponent(props.sessionId)}:${encodeURIComponent(props.runId)}`
@@ -52,6 +57,7 @@ function preferenceKey(): string {
 function defaultExpanded(): boolean {
   const status = props.run?.status || props.fallbackStatus
   return isAgentRunActive(status) || needsAgentRunAttention(status)
+    || ['failed', 'partial', 'paused'].includes(status)
 }
 
 function restoreDisclosure(): void {
@@ -88,7 +94,7 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 <template>
   <div v-if="!showDiagnostics" class="agent-run-card__student" role="status" aria-live="polite">
     <span class="agent-run-card__indicator" :data-status="run?.status || fallbackStatus" aria-hidden="true" />
-    <span>{{ run?.status || fallbackStatus ? statusLabel(run?.status || fallbackStatus) : '正在处理' }}</span>
+    <span>{{ studentStatus }}</span>
     <button v-if="interactive && run && canResumeTask(run)" type="button" :disabled="busy"
       @click="emit('resume', { expected_revision: run.current_contract_revision })">继续任务</button>
     <span v-if="controlError" role="alert">暂时无法继续，请稍后重试。</span>
@@ -108,6 +114,7 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 
     <div class="agent-run-card__body">
       <AgentRunTimeline
+        compact
         :events="events"
         :run-id="runId"
         :sync-state="syncState"
@@ -121,8 +128,15 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
       <p v-if="run?.final_result_checkpoint" class="agent-run-card__checkpoint" role="status">
         任务在安全检查点暂停；恢复前会重新核对当前计划。
       </p>
-      <AgentRunControlPanel
-        v-if="run"
+      <div v-if="interactive && run && (canPauseTask(run) || canResumeTask(run))" class="agent-run-card__actions" aria-label="当前任务快捷操作">
+        <button v-if="canPauseTask(run)" type="button" :disabled="busy"
+          @click="emit('control', controlRequest(run, 'pause'))">暂停任务</button>
+        <button v-else-if="canResumeTask(run)" type="button" :disabled="busy"
+          @click="emit('resume', { expected_revision: run.current_contract_revision })">恢复任务</button>
+      </div>
+      <details v-if="run" class="agent-run-card__inspector">
+        <summary>任务详情与操作<span>目标、计划与已保存版本</span></summary>
+        <AgentRunControlPanel
         :run="run"
         :saved-plan="savedPlan"
         :busy="busy"
@@ -130,12 +144,14 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
         :save-state="saveState"
         :read-only="!interactive"
         :show-final-reply="false"
+        :show-save-action="false"
         @control="emit('control', $event)"
         @resume="emit('resume', $event)"
         @save="emit('save', $event)"
         @refresh="emit('refresh', runId)"
         @read-saved-plan="emit('readSavedPlan', $event)"
-      />
+        />
+      </details>
       <button v-else type="button" class="agent-run-card__refresh" :disabled="syncState === 'loading' || syncState === 'syncing'"
         @click="emit('loadHistory', runId)">
         {{ syncState === 'error' || syncState === 'stale' ? '重新读取记录' : '读取执行记录' }}
@@ -149,24 +165,25 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 .agent-run-card__student button { min-height: 36px; padding: 5px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: inherit; font: inherit; cursor: pointer; }
 .agent-run-card {
   min-width: 0;
-  margin: 10px 0 0 38px;
-  border: 1px solid var(--color-border, #ded8ce);
-  border-radius: 11px;
-  background: var(--color-surface, #fffdf8);
+  margin: 0;
+  border-radius: 10px;
+  background: transparent;
   color: var(--color-text-primary, #3b352c);
-  box-shadow: 0 1px 2px rgb(46 38 26 / 4%);
 }
 .agent-run-card__summary {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr) 12px;
   align-items: center;
   gap: 10px;
-  min-height: 42px;
-  padding: 8px 12px;
+  min-height: 38px;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  color: var(--color-text-secondary, #776e62);
   cursor: pointer;
   list-style: none;
 }
 .agent-run-card__summary::-webkit-details-marker { display: none; }
+.agent-run-card__summary:hover { background: var(--chat-rail-bg, #f7f7f5); border-radius: 8px; }
 .agent-run-card__summary:focus-visible { outline: 2px solid var(--color-primary, #bb664b); outline-offset: 2px; border-radius: 10px; }
 .agent-run-card__indicator {
   width: 8px;
@@ -182,7 +199,7 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 .agent-run-card__indicator[data-status='waiting_input'],
 .agent-run-card__indicator[data-status='waiting_authorization'],
 .agent-run-card__indicator[data-status='needs_reconciliation'] { background: var(--color-warning, #ad7741); }
-.agent-run-card__summary-text { min-width: 0; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; line-height: 1.45; }
+.agent-run-card__summary-text { min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; line-height: 1.5; }
 .agent-run-card__chevron {
   width: 8px;
   height: 8px;
@@ -192,7 +209,15 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
   transition: transform 140ms ease;
 }
 .agent-run-card[open] .agent-run-card__chevron { transform: rotate(225deg) translate(-1px, -1px); }
-.agent-run-card__body { display: grid; gap: 12px; padding: 0 12px 12px; }
+.agent-run-card__body { display: grid; gap: 12px; padding: 8px 8px 12px; }
+.agent-run-card__inspector { min-width: 0; border-top: 1px solid var(--color-border); }
+.agent-run-card__inspector > summary { padding: 12px 0; font-size: 13px; cursor: pointer; }
+.agent-run-card__inspector > summary span { margin-left: 10px; color: var(--color-text-muted); font-size: 12px; }
+.agent-run-card__inspector > summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.agent-run-card__actions { display: flex; gap: 8px; }
+.agent-run-card__actions button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.agent-run-card__actions button:disabled { opacity: .55; cursor: not-allowed; }
+.agent-run-card__actions button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .agent-run-card__sync { margin: 0; color: var(--color-text-secondary, #776e62); font-size: 12px; }
 .agent-run-card__control-error { margin: 0; color: var(--color-danger, #9a4336); font-size: 12px; overflow-wrap: anywhere; }
 .agent-run-card__checkpoint { margin: 0; padding: 9px 11px; border-radius: 8px; background: color-mix(in srgb, var(--color-warning, #ad7741) 10%, var(--color-surface, #fffdf8)); font-size: 12px; line-height: 1.5; }
@@ -209,6 +234,7 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
 }
 .agent-run-card__refresh:focus-visible { outline: 2px solid var(--color-primary, #bb664b); outline-offset: 2px; }
 @media (max-width: 560px) {
+  .agent-run-card__inspector > summary span { display: none; }
   .agent-run-card { margin-left: 0; }
   .agent-run-card__summary { grid-template-columns: 9px minmax(0, 1fr) 11px; gap: 8px; padding-inline: 10px; }
   .agent-run-card__body { padding: 0 9px 10px; }

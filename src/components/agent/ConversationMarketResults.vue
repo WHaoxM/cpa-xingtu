@@ -5,16 +5,33 @@ import {useAgentTaskStore} from '@/stores/agentTask'
 import {useUserStore} from '@/stores/user'
 import {httpGet, httpSend} from '@/api/adapters/httpAdapter'
 import {renderMarkdown} from '@/utils/markdown'
+import {latestAgentRunMessage} from './agentRunEventModel'
 
 type Source={title:string;url:string|null;published_at?:string|null}
-type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';retryable:boolean;result:{analysis:string;sources:Source[]}|null}
+type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';progress_run_id?:string|null;retryable:boolean;result:{analysis:string;sources:Source[]}|null}
 type View={items:Item[];has_more:boolean}
 const task=useAgentTaskStore(),user=useUserStore(),router=useRouter()
 const view=ref<View|null>(null),error=ref(false)
 const retrying=ref<string[]>([]),retryError=ref('')
 const owner=computed(()=>user.currentUser?.id||'')
 let generation=0,timer:ReturnType<typeof setTimeout>|undefined,alive=true
+const progressTimelineRequests=new Set<string>()
 function stop(){if(timer)clearTimeout(timer);timer=undefined}
+function ensureProgressTimelines(items:Item[]){
+  for(const item of items){
+    const runId=item.status==='generating'?item.progress_run_id||'':''
+    if(!runId||progressTimelineRequests.has(runId))continue
+    const canRead=runId===task.activeRunId||!!task.context?.turns?.some(turn=>turn.run_id===runId)
+    if(!canRead)continue
+    progressTimelineRequests.add(runId)
+    void task.loadAgentRunTimeline(runId)
+  }
+}
+function progressLabel(item:Item){
+  const runId=item.status==='generating'?item.progress_run_id||'':''
+  const message=runId?latestAgentRunMessage(task.runTimelineById[runId]?.events||[]):''
+  return message||'正在生成分析…'
+}
 async function read(expected:number,session:string,account:string){
   stop()
   try{
@@ -22,6 +39,7 @@ async function read(expected:number,session:string,account:string){
     if(!alive||expected!==generation||task.sessionId!==session||owner.value!==account)return
     if(!response.data)throw Error('missing data')
     view.value=response.data;error.value=false
+    ensureProgressTimelines(view.value.items)
     if(view.value.items.some(item=>item.status==='generating'))timer=setTimeout(()=>void read(expected,session,account),2500)
   }catch{
     if(alive&&expected===generation&&task.sessionId===session&&owner.value===account)error.value=true
@@ -31,7 +49,7 @@ watch(()=>[task.sessionId,owner.value,task.activeRunId,task.busy,task.runControl
   ([session,account],previous)=>{
     generation++;stop()
     if(!session||!account){view.value=null;error.value=false;retryError.value='';return}
-    if(previous&&(previous[0]!==session||previous[1]!==account)){view.value=null;error.value=false;retryError.value=''}
+    if(previous&&(previous[0]!==session||previous[1]!==account)){view.value=null;error.value=false;retryError.value='';progressTimelineRequests.clear()}
     void read(generation,String(session),String(account))
   },{immediate:true})
 onBeforeUnmount(()=>{alive=false;generation++;stop()})
@@ -70,7 +88,7 @@ function visibleSources(sources:Source[]){
   <article v-for="item in view?.items || []" :key="item.analysis_id" class="conversation-market__item">
    <div class="conversation-market__heading"><strong>职业市场分析</strong><span>{{ item.role }} · {{ item.region }}</span></div>
    <p>{{ item.question }}</p>
-   <p v-if="item.status==='generating'" role="status">正在生成分析…</p>
+   <p v-if="item.status==='generating'" role="status">{{ progressLabel(item) }}</p>
    <template v-else-if="item.status==='incomplete'">
     <p role="status">本次分析未完成。</p>
     <button v-if="item.retryable" type="button" :disabled="retrying.includes(item.analysis_id)" @click="retry(item)">

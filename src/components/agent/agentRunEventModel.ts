@@ -44,10 +44,10 @@ export function summarizeAgentRun(
   const done = completedStepCount(run)
   const current = steps.find(step => step.status === 'running')
   const stepLabel = current
-    ? `正在执行第 ${current.step_index + 1} 步`
-    : steps.length ? `已完成 ${done}/${steps.length} 步` : ''
+    ? `正在执行第 ${current.step_index} 步`
+    : steps.length ? `${done}/${steps.length} 步` : ''
   const saved = run.saved_artifacts?.length || 0
-  const savedLabel = saved ? `${saved} 个已保存版本` : ''
+  const savedLabel = saved ? (saved === 1 ? '已保存计划' : `${saved} 份已保存计划`) : ''
   return [statusLabel(run.status), stepLabel, savedLabel].filter(Boolean).join(' · ')
 }
 
@@ -62,9 +62,24 @@ function safeLabel(value: unknown, maxLength = 100): string {
   return value.replace(/[\u0000-\u001f\u007f]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, maxLength)
 }
 
+function agentMessage(event: AgentRunEvent): string {
+  const payload = asRecord(event.payload)
+  return safeLabel(payload.message, 160)
+}
+
+/** Return the newest user-safe progress message without hard-coding progress phrases. */
+export function latestAgentRunMessage(events: AgentRunEvent[]): string {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    if (events[index].event_type !== 'run.agent_message') continue
+    const message = agentMessage(events[index])
+    if (message) return message
+  }
+  return ''
+}
+
 function stepNumber(payload: Record<string, unknown>): string {
   const index = payload.step_index
-  return Number.isInteger(index) && Number(index) >= 0 ? `第 ${Number(index) + 1} 步 · ` : ''
+  return Number.isInteger(index) && Number(index) >= 1 ? `第 ${Number(index)} 步 · ` : ''
 }
 
 function agentLabel(value: unknown): string {
@@ -111,11 +126,17 @@ export function toAgentRunTimelineItem(event: AgentRunEvent, runId = ''): AgentR
         ...(label ? { detail: label } : {}),
       }
     }
+    case 'run.agent_message': {
+      const message = agentMessage(event)
+      return message ? { ...base, title: message } : null
+    }
     case 'run.business_delegated': return { ...base, title: `已委派给${agentLabel(payload.agent)}` }
     case 'run.waiting_input':
       return { ...base, title: '等待你补充信息', ...(safeLabel(payload.reason, 180) ? { detail: safeLabel(payload.reason, 180) } : {}), tone: 'warning' }
     case 'run.waiting_authorization':
       return { ...base, title: '等待权限处理', ...(safeLabel(payload.reason, 180) ? { detail: safeLabel(payload.reason, 180) } : {}), tone: 'warning' }
+    case 'run.interaction_requested':return {...base,title:payload.kind==='plan_review'?'等待你审阅计划':'等待你回答问题',tone:'warning'}
+    case 'run.interaction_answered':return {...base,title:payload.kind==='plan_review'?'已记录计划审阅决定':'已记录你的回答'}
     case 'run.pause_requested': return { ...base, title: '已收到暂停请求' }
     case 'run.paused': return { ...base, title: '任务已暂停', tone: 'warning' }
     case 'run.resumed': return { ...base, title: '任务已恢复' }

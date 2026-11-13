@@ -1370,7 +1370,7 @@ function displayThinkingParas(thinking: string): string[] {
               <button type="button" class="icon-btn icon-btn--plus" title="添加到任务" aria-label="添加到任务" :aria-expanded="composerMenuOpen" :disabled="loading || composerRestoring" @click="toggleComposerMenu">
                 <Icon :icon="composerMenuOpen ? 'lucide:x' : 'lucide:plus'" :width="18" />
               </button>
-              <button type="button" class="icon-btn" title="上传附件" aria-label="上传附件" :disabled="loading || composerRestoring" @click="openFilePicker"><Icon icon="lucide:paperclip" :width="16" /></button>
+              <button type="button" class="icon-btn" title="上传附件" aria-label="上传附件" :disabled="(loading && !unifiedConversationEnabled) || composerRestoring || task.inputAdmissionBusy || attachmentsBusy" @click="openFilePicker"><Icon icon="lucide:paperclip" :width="16" /></button>
               <button
                 type="button"
                 class="icon-btn"
