@@ -10,7 +10,7 @@ import {appendContiguousAgentRunEvents, latestAgentRunMessage} from './agentRunE
 import type {AgentRunEvent} from '@/api/agentTask'
 
 type Source={title:string;url:string|null;published_at?:string|null}
-type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'incomplete';progress_run_id?:string|null;progress_message_run_id?:string|null;retryable:boolean;result:{analysis:string;sources:Source[]}|null}
+type Item={analysis_id:string;role:string;region:string;question:string;status:'generating'|'completed'|'partial'|'incomplete';progress_run_id?:string|null;progress_message_run_id?:string|null;retryable:boolean;result:{analysis:string;sources:Source[]}|null}
 type View={items:Item[];has_more:boolean}
 const task=useAgentTaskStore(),user=useUserStore(),router=useRouter()
 const view=ref<View|null>(null),error=ref(false)
@@ -133,6 +133,7 @@ function visibleSources(sources:Source[]){
     </button>
    </template>
    <template v-else-if="item.result">
+    <p v-if="item.status==='partial'" role="status">当前为部分结果；未核验内容已标明，可在当前对话补充资料后继续。</p>
     <details><summary>查看分析结果</summary>
      <div class="conversation-market__answer" v-html="renderMarkdown(item.result.analysis)"/>
      <div v-if="item.result.sources.length" class="conversation-market__sources">
