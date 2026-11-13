@@ -92,8 +92,10 @@ const activeArtifact = ref<ArtifactRef | null>(null)
 const artifactReturnFocus = ref<HTMLElement | null>(null)
 const selectionToolbar = ref<{ text: string; left: number; top: number; sessionId: string } | null>(null)
 const loading = ref(false)
+let legacySendSequence = 0
 const composerRestoring = ref(getApiMode() === 'http')
 watch(()=>task.busy,value=>{if(taskCompanionEnabled)loading.value=value})
+watch(()=>resolveStudentId(),()=>{legacySendSequence++;if(!unifiedConversationEnabled)loading.value=false},{flush:'sync'})
 const sessionStartError = ref('')
 const sidebarOpen = ref(true)
 const isInitialState = computed(() => messages.value.length === 0)
@@ -114,11 +116,6 @@ function taskRunIdForMessage(message: AIMessage): string {
 function shouldShowTaskRunCard(message: AIMessage): boolean {
   const runId = taskRunIdForMessage(message)
   if (!runId) return false
-  const run = taskRunSnapshotForMessage(message)
-  // A technical turn record is not itself a business task/plan.
-  if (run?.status === 'completed' && !run.current_plan) return false
-  const turn=task.context?.turns?.find(row=>row.run_id===runId)
-  if(turn?.status==='completed'&&turn.has_plan===false)return false
   if (message.id.startsWith('task-reply-')) return true
   if (message.id.startsWith('task-user-')) {
     return !messages.value.some(candidate => candidate.role === 'assistant'
@@ -245,6 +242,7 @@ function refreshTaskRunMessage(runId: string): void {
 }
 const pendingTaskRef = ref<{ task_id: string; pipeline: string; status: string } | null>(null)
 const taskRefError = ref('')
+const pendingRouteRefSession = ref('')
 const pendingResourceUri = computed(() => isHttpMode.value && isCareerResourceUri(route.query.resource_uri)
   ? route.query.resource_uri as string : '')
 const pendingResourceLabel = computed(() => {
@@ -257,6 +255,26 @@ const pendingResourceLabel = computed(() => {
 })
 const resourceRefError = computed(() => route.query.resource_uri && !pendingResourceUri.value
   ? '无效的业务资料引用' : '')
+function clearConsumedReferenceQuery(taskId?:string,resourceUri?:string) {
+  const query={...route.query}
+  let changed=false
+  if(taskId&&query.task_id===taskId){delete query.task_id;changed=true}
+  if(resourceUri&&query.resource_uri===resourceUri){delete query.resource_uri;changed=true}
+  if(changed)void router.replace({query})
+}
+watch(()=>[route.query.task_id,route.query.resource_uri,agentChat.activeSessionId] as const,
+  ([taskId,resourceUri,sessionId],previous)=>{
+    const hasRouteReference=typeof taskId==='string'||typeof resourceUri==='string'
+    if(!hasRouteReference){pendingRouteRefSession.value='';return}
+    if(taskId!==previous?.[0]||resourceUri!==previous?.[1]||!pendingRouteRefSession.value)
+      pendingRouteRefSession.value=sessionId||''
+  },{immediate:true,flush:'sync'})
+const routeReferenceSessionMismatch=computed(()=>{
+  const hasPendingReference=!!pendingTaskRef.value||!!pendingResourceUri.value
+    ||typeof route.query.task_id==='string'||typeof route.query.resource_uri==='string'
+  return hasPendingReference&&!!pendingRouteRefSession.value
+    &&!!agentChat.activeSessionId&&agentChat.activeSessionId!==pendingRouteRefSession.value
+})
 let taskRefLoadSeq = 0
 watch(() => route.query.task_id, async raw => {
   const seq = ++taskRefLoadSeq
@@ -550,7 +568,7 @@ const conversationItems = computed(() => {
       ...conversation,
       id: conversation.sessionId,
       label: displayUserText(conversation.title || '') || '新对话',
-      disabled: loading.value || agentChat.switching,
+      disabled: (loading.value&&!unifiedConversationEnabled) || agentChat.switching,
     }))
     .filter(conversation => !query || conversation.label.toLocaleLowerCase().includes(query))
 })
@@ -586,7 +604,7 @@ function onSenderChange() {
 function onSenderSubmit() {
   if (composerRestoring.value) return
   const text = composerInputRef.value?.getModelValue().text || ''
-  if ((!text.trim() && !readyFileIds().length && !pendingTaskRef.value) || composerBusy.value || attachmentsBusy.value) return
+  if ((!text.trim() && !readyFileIds().length && !pendingTaskRef.value && !pendingResourceUri.value) || composerBusy.value || attachmentsBusy.value) return
   closeComposerMenu()
   void sendMessage(text)
   if(!(taskCompanionEnabled&&interactionMode.value==='agent'&&(unifiedConversationEnabled||!selectedExpert.value))){
@@ -767,15 +785,28 @@ async function sendMessage(
       : undefined
   )
   if ((!userMsg && !fileIds.length && !taskRef && !resourceUri) || (loading.value && !canSendAgentFollowup.value&&!unifiedConversationEnabled) || attachmentsBusy.value) return
+  if((taskRef||resourceUri)&&pendingRouteRefSession.value&&agentChat.activeSessionId!==pendingRouteRefSession.value){
+    sessionStartError.value='这份待发送引用仍属于原会话；请切回该会话提交，或重新从资料页发起引用。'
+    return
+  }
 
   if(taskCompanionEnabled&&interactionMode.value==='agent'&&(unifiedConversationEnabled||!selectedExpert.value)&&!actionHandoff){
     try{
       sessionStartError.value=''
+      if(unifiedConversationEnabled&&task.busy&&(taskRef||resourceUri)){
+        sessionStartError.value='当前任务仍在执行，资料引用无法随待处理消息一起发送；已保留本次输入，请在任务完成后重试。'
+        return
+      }
+      task.error=''
       if(taskRef||resourceUri)await task.handoff([taskRef?{task_id:taskRef.task_id}:{uri:resourceUri}])
       const fileOnly = unifiedConversationEnabled && !userMsg && fileIds.length > 0
         && !taskRef && !resourceUri && !task.planMode && !task.capabilityConstraint
-      await task.send(fileOnly ? '' : userMsg||'请一起看看这份资料',fileIds)
-      if(!task.error)pendingTaskRef.value=null
+      const accepted=await task.send(fileOnly ? '' : userMsg||'请一起看看这份资料',fileIds)
+      const requestAccepted=accepted===true||(!unifiedConversationEnabled&&!task.error)
+      if(requestAccepted){
+        if(taskRef)pendingTaskRef.value=null
+        clearConsumedReferenceQuery(taskRef?.task_id,resourceUri)
+      }
       sessionStartError.value=task.error
       scrollToBottom()
     }catch(error){sessionStartError.value=error instanceof Error?error.message:'任务暂不可用'}
@@ -801,9 +832,11 @@ async function sendMessage(
   ]
 
   let submittedSessionId: string | null = null
+  let submittedOwnerId = ''
   let submittedAttachments: ReturnType<typeof takeAttachmentsByFileIds> = []
   try {
-    await agentChat.ensureActiveSession()
+    submittedSessionId = await agentChat.ensureActiveSession()
+    submittedOwnerId = resolveStudentId()
   } catch (e) {
     console.warn('[ai] ensure session failed', e)
     if (userMsg && !inputMessage.value.trim()) inputMessage.value = userMsg
@@ -813,7 +846,7 @@ async function sendMessage(
   sessionStartError.value = ''
 
   const now = new Date().toISOString().replace('T', ' ').substring(0, 16)
-  agentChat.addMessage({
+  agentChat.addMessageToSession(submittedSessionId, {
     role: 'user',
     content: userMsg || (taskRef ? '（已关联这次简历核对）' : resourceUri ? '（已引用当前业务资料）' : `（已附带 ${fileIds.length} 个附件）`),
     timestamp: now,
@@ -823,8 +856,13 @@ async function sendMessage(
   // Keep the sent-message chips, but remove this exact selection from the
   // composer as soon as the user message is accepted. Newer attachments are
   // independent drafts and must survive this request's completion.
-  submittedSessionId = agentChat.activeSessionId || getAgentSessionId()
   submittedAttachments = takeAttachmentsByFileIds(fileIds)
+  const requestSequence = ++legacySendSequence
+  const requestIsCurrent = () => requestSequence === legacySendSequence && submittedOwnerId === resolveStudentId()
+  const addToSubmittedSession = (message: Parameters<typeof agentChat.addMessageToSession>[1]) => {
+    if (!requestIsCurrent() || !agentChat.conversations.some(row => row.sessionId === submittedSessionId)) return null
+    return agentChat.addMessageToSession(submittedSessionId!, message)
+  }
 
   loading.value = true
   scrollToBottom()
@@ -838,17 +876,17 @@ async function sendMessage(
           await mountSessionResources(sid, fileIds, studentId)
         } catch (e) {
           const msg = e instanceof Error ? e.message : '附件挂载失败'
-          agentChat.addMessage({
+          addToSubmittedSession({
             role: 'assistant',
             content: `附件未能挂载：${msg}`,
             timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
             status: 'done',
           })
-          if (submittedSessionId && agentChat.activeSessionId === submittedSessionId) {
+          if (submittedSessionId && agentChat.activeSessionId === submittedSessionId && requestIsCurrent()) {
             restoreTakenAttachments(submittedAttachments)
             if (userMsg && !inputMessage.value.trim()) inputMessage.value = userMsg
           }
-          loading.value = false
+          if(requestIsCurrent())loading.value = false
           return
         }
       }
@@ -861,20 +899,20 @@ async function sendMessage(
         voiceTurnId: voiceTurn,
         contentParts,
       })
-      lastVoiceTurnId.value = null
-      voiceBoundText.value = ''
+      if(submittedOwnerId!==resolveStudentId())return
+      if(requestIsCurrent()){lastVoiceTurnId.value = null;voiceBoundText.value = ''}
       if (taskRef || resourceUri) {
-        pendingTaskRef.value = null
-        void router.replace({ query: { ...route.query, task_id: undefined, resource_uri: undefined } })
+        if(requestIsCurrent())pendingTaskRef.value = null
+        clearConsumedReferenceQuery(taskRef?.task_id,resourceUri)
       }
-      stopProcessingWait()
+      if(requestIsCurrent())stopProcessingWait()
 
       // HTTP JSON 已携带完整结果：只展示真实耗时和原文，不伪装成增量流。
       const prose = formatThinkingProse(result.thinking)
       const duration = result.elapsedSeconds
       const tools = (result.toolCalls || []).map(t => ({ ...t }))
 
-      const aiMsg = agentChat.addMessage({
+      const aiMsg = addToSubmittedSession({
         role: 'assistant',
         content: result.content,
         timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
@@ -891,10 +929,11 @@ async function sendMessage(
         sessionTitle: result.sessionTitle,
         sessionSummary: result.sessionSummary,
       })
+      if(!aiMsg)return
 
       // 后端返回 session_title 时更新侧边栏标题
-      if (result.sessionTitle && agentChat.activeSessionId) {
-        const conv = agentChat.conversations.find(c => c.sessionId === agentChat.activeSessionId)
+      if (result.sessionTitle && submittedSessionId) {
+        const conv = agentChat.conversations.find(c => c.sessionId === submittedSessionId)
         if (conv && (conv.title === '新对话' || conv.title === '对话')) {
           conv.title = result.sessionTitle
         }
@@ -909,7 +948,8 @@ async function sendMessage(
       const { duration, prose } = await simulateThinking(result.thinking)
       const tools = (result.toolCalls || []).map(t => ({ ...t, status: 'done' as const }))
 
-      const aiMsg = agentChat.addMessage({
+      if(submittedOwnerId!==resolveStudentId())return
+      const aiMsg = addToSubmittedSession({
         role: 'assistant',
         content: result.content,
         timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
@@ -919,25 +959,25 @@ async function sendMessage(
         toolCalls: tools,
         artifacts: result.artifacts,
       })
+      if(!aiMsg)return
 
       await simulateStreaming(aiMsg.id, result.content)
-      const target = agentChat.messages.find(m => m.id === aiMsg.id)
+      const target = agentChat.conversations.find(row=>row.sessionId===submittedSessionId)?.messages.find(m => m.id === aiMsg.id)
       if (target) target.status = 'done'
     }
 
-    selectedExpert.value = null
+    if(requestIsCurrent())selectedExpert.value = null
     void agentChat.refreshSessionList()
   } catch (e) {
-    if (submittedSessionId && agentChat.activeSessionId === submittedSessionId) {
+    if (submittedSessionId && submittedOwnerId===resolveStudentId() && agentChat.activeSessionId === submittedSessionId) {
       restoreTakenAttachments(submittedAttachments)
       if (userMsg && !inputMessage.value.trim()) inputMessage.value = userMsg
     }
-    stopProcessingWait()
-    isThinking.value = false
+    if(submittedOwnerId!==resolveStudentId())return
+    if(requestIsCurrent()){stopProcessingWait();isThinking.value = false}
     const friendly = toFriendlyApiError(e)
-    try {
-      await agentChat.ensureActiveSession()
-      agentChat.addMessage({
+    if(submittedSessionId&&agentChat.conversations.some(row=>row.sessionId===submittedSessionId)){
+      addToSubmittedSession({
         role: 'assistant',
         content: friendly.kind === 'network'
           ? friendly.message
@@ -945,12 +985,9 @@ async function sendMessage(
         timestamp: new Date().toISOString().replace('T', ' ').substring(0, 16),
         status: 'done',
       })
-    } catch {
-      /* ignore */
     }
   } finally {
-    loading.value = false
-    scrollToBottom()
+    if(requestIsCurrent()){loading.value = false;scrollToBottom()}
   }
 }
 
@@ -961,9 +998,13 @@ function startActionPlan(handoffId: string) {
 
 async function clearChat() {
   if (composerRestoring.value) return
+  sessionStartError.value=''
+  const createdSession=await agentChat.startNewConversation()
+  if(!createdSession){sessionStartError.value=agentChat.sessionListError||'新会话暂时无法创建，原会话与草稿均已保留。';return}
   closeSelectionToolbar()
   closeArtifactPanel(false)
   conversationSearch.value = ''
+  legacySendSequence++
   clearAllTimers()
   stopAllPolls()
   loading.value = false
@@ -979,15 +1020,13 @@ async function clearChat() {
   closeComposerMenu()
   inputMessage.value = ''
   clearAttachments()
-  // New backend session = fresh STM; previous thread stays in sidebar
-  await agentChat.startNewConversation()
   if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
 }
 
 async function onSelectConversation(sessionId: string, initialRestore = false) {
   closeSelectionToolbar()
   closeArtifactPanel(false)
-  if ((!initialRestore && loading.value) || (composerRestoring.value && !initialRestore)) return
+  if ((!initialRestore && loading.value&&!unifiedConversationEnabled) || (composerRestoring.value && !initialRestore)) return
   if (sessionId === agentChat.activeSessionId) {
     workspaceView.value = 'chat'
     closeComposerMenu()
@@ -996,6 +1035,8 @@ async function onSelectConversation(sessionId: string, initialRestore = false) {
   }
   clearAllTimers()
   stopAllPolls()
+  legacySendSequence++
+  if(!unifiedConversationEnabled)loading.value=false
   streamingMsgId.value = null
   isThinking.value = false
   isProcessing.value = false
@@ -1005,7 +1046,7 @@ async function onSelectConversation(sessionId: string, initialRestore = false) {
   interactionMode.value = 'agent'
   workspaceView.value = 'chat'
   closeComposerMenu()
-  inputMessage.value = ''
+  if(!taskCompanionEnabled)inputMessage.value = ''
   composerRestoring.value = isHttpMode.value
   try {
     await agentChat.switchSession(sessionId)
@@ -1122,7 +1163,7 @@ function displayThinkingParas(thinking: string): string[] {
           <AgentMark :size="28" /><span><strong>职导星图</strong><small>Agent 工作台</small></span><Icon icon="lucide:arrow-up-right" :width="14" />
         </button>
         <div class="ai-rail__head">
-          <button type="button" class="ai-rail__new" :disabled="loading" @click="clearChat">
+          <button type="button" class="ai-rail__new" :disabled="(loading&&!unifiedConversationEnabled) || composerRestoring || agentChat.switching" @click="clearChat">
             <Icon icon="lucide:plus" :width="14" />
             <span>新任务</span>
           </button>
@@ -1472,9 +1513,10 @@ function displayThinkingParas(thinking: string): string[] {
         <div class="ai-composer__box" :class="{ 'is-disabled': composerReadOnly }" :aria-busy="composerBusy || composerRestoring">
           <p v-if="composerRestoring" class="ai-task-reference" role="status">正在恢复对话，稍后即可继续输入。</p>
           <p v-if="sessionStartError" class="ai-task-reference" role="alert">{{ sessionStartError }}</p>
-          <p v-if="pendingTaskRef" class="ai-task-reference">已关联这次简历核对，发送后会重新检查可读取的资料。</p>
+          <p v-if="routeReferenceSessionMismatch" class="ai-task-reference" role="status">这份待发送引用仍属于原会话；请切回该会话提交，或重新从资料页发起引用。</p>
+          <p v-else-if="pendingTaskRef" class="ai-task-reference">已关联这次简历核对，发送后会重新检查可读取的资料。</p>
           <p v-if="taskRefError" class="ai-task-reference">任务引用不可用：{{ taskRefError }}</p>
-          <p v-if="pendingResourceUri" class="ai-task-reference">已关联：{{ pendingResourceLabel }}。发送后会核对这份资料的当前版本。</p>
+          <p v-if="pendingResourceUri && !routeReferenceSessionMismatch" class="ai-task-reference">已关联：{{ pendingResourceLabel }}。发送后会核对这份资料的当前版本。</p>
           <p v-if="resourceRefError" class="ai-task-reference">业务资料引用不可用：{{ resourceRefError }}</p>
           <XSender
             ref="composerInputRef"
@@ -1524,7 +1566,7 @@ function displayThinkingParas(thinking: string): string[] {
               <button
                 type="button"
                 class="send-btn"
-                :disabled="(!inputMessage.trim() && !readyFileIds().length && !pendingTaskRef) || composerBusy || composerRestoring || attachmentsBusy"
+                :disabled="(!inputMessage.trim() && !readyFileIds().length && !pendingTaskRef && !pendingResourceUri) || composerBusy || composerRestoring || attachmentsBusy"
                 :aria-label="composerBusy ? '正在发送' : '发送'"
                 @click="onSenderSubmit"
               >

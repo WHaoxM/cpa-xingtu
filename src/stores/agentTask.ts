@@ -138,7 +138,9 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
  const interactionsByRun=ref<Record<string,RunInteraction[]>>({})
  const interactionError=ref(''),interactionBusy=ref(false)
  const pendingInteractionKeys=new Map<string,{fingerprint:string;key:string}>()
- let pendingInput:{body:ConversationInputBody;key:string}|null=null
+ const pendingInputsBySession=new Map<string,{body:ConversationInputBody;key:string}>()
+ const draftsBySession=new Map<string,string>()
+ const settingsBySession=new Map<string,{planMode:boolean;capabilityConstraint:string|null}>()
  let inboxPollingKey=''
  let streamAbort:AbortController|null=null,streamKey=''
  const conversationConnection=ref<'connecting'|'live'|'reconnecting'|'idle'>('idle')
@@ -230,8 +232,9 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
     upsertFollowupMessage(row,'assistant',row.displayText)
    }
   }
+ function draftIdentity(ownerId:string,sid:string){return `${ownerId}|${sid}`}
  function clearRunControlState(clearTimelines=false){
-  if(clearTimelines){interactionsByRun.value={};interactionError.value='';interactionBusy.value=false;pendingInteractionKeys.clear();planMode.value=false;capabilityConstraint.value=null;pendingInput=null;inboxPollingKey='';inboxBusy.value=false;inboxError.value='';inboxOperations.clear()}
+  if(clearTimelines){interactionsByRun.value={};interactionError.value='';interactionBusy.value=false;pendingInteractionKeys.clear();planMode.value=false;capabilityConstraint.value=null;inboxPollingKey='';inboxBusy.value=false;inboxError.value='';inboxOperations.clear()}
   runReadSeq++;savedPlanReadSeq++;activeRunId.value='';runControlSnapshot.value=null;savedRunPlan.value=null
   runControlBusy.value=false;runControlError.value='';runSaveState.value=null
   if(clearTimelines){runTimelineById.value={};timelineLoadPromises.clear()}
@@ -640,16 +643,40 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
  watch(()=>user.currentUser?.id,()=>{
   inputAdmissionIdentity=null;inputAdmissionBusy.value=false;admitting=false
   generation++;opened.value=false;draft.value='';busy.value=false;error.value='';context.value=null;sessionId.value='';
-   pending=null;retryHandoff=null;pollingKey='';pollingPromise=null;available.value=null;transfer.value='';progress.value='';clearRunControlState(true)
+   pending=null;pendingInputsBySession.clear();draftsBySession.clear();settingsBySession.clear();retryHandoff=null;pollingKey='';pollingPromise=null;available.value=null;transfer.value='';progress.value='';clearRunControlState(true)
    followupRecords.value=readAgentRunFollowups();followupBusy.value=false;followupInFlight.clear()
+  streamAbort?.abort();streamAbort=null;streamKey=''
   media.clearAttachments()
   mediaMutation.value=false
  },{flush:'sync'})
  watch(()=>chat.activeSessionId,id=>{
   if(id!==sessionId.value){inputAdmissionIdentity=null;inputAdmissionBusy.value=false;admitting=false}
    if(!taskCompanionEnabled)return
-   if(id&&id!==sessionId.value){generation++;media.clearAttachments();mediaMutation.value=false;sessionId.value=id;context.value=null;pending=null;draft.value='';busy.value=false;followupBusy.value=false;followupRecords.value=readAgentRunFollowups();error.value='';pollingKey='';pollingPromise=null;clearRunControlState(true);void restore()}
- })
+   if(id!==sessionId.value){
+    const previousSession=sessionId.value,requestedOwner=owner()
+    if(previousSession&&requestedOwner){
+     const identity=draftIdentity(requestedOwner,previousSession)
+     draftsBySession.set(identity,draft.value)
+     settingsBySession.set(identity,{planMode:planMode.value,capabilityConstraint:capabilityConstraint.value})
+    }
+    generation++;media.clearAttachments();mediaMutation.value=false;sessionId.value=id||'';context.value=null;pending=null
+    const nextIdentity=id&&requestedOwner?draftIdentity(requestedOwner,id):''
+    draft.value=nextIdentity?draftsBySession.get(nextIdentity)||'':''
+    busy.value=false;followupBusy.value=false;followupRecords.value=readAgentRunFollowups();error.value='';pollingKey='';pollingPromise=null
+    streamAbort?.abort();streamAbort=null;streamKey='';conversationConnection.value='idle'
+    clearRunControlState(true)
+    if(nextIdentity){
+     const settings=settingsBySession.get(nextIdentity)
+     planMode.value=settings?.planMode||false
+     capabilityConstraint.value=settings?.capabilityConstraint||null
+    }
+    if(id)void restore()
+   }
+ },{flush:'sync'})
+ watch(draft,value=>{
+  const sid=sessionId.value,requestedOwner=owner()
+  if(sid&&requestedOwner)draftsBySession.set(draftIdentity(requestedOwner,sid),value)
+ },{flush:'sync'})
  function parts(reply:string,evidence=result.value?.evidence_summary):MessagePart[]{
   const sources=(evidence||[]).filter(r=>r&&typeof r.name==='string')
   return [{type:'text',text:reply},...(sources.length?[{type:'evidence_summary' as const,title:'参考资料',
@@ -802,30 +829,40 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
   }catch(err){if(current(e,sid))inboxError.value=err instanceof Error?err.message:'队列读取中断，已保留上次接收记录'}
   finally{if(inboxPollingKey===key)inboxPollingKey=''}
  }
- async function sendUnified(text:string,files:string[]){
-  if(admitting||mediaMutation.value||(!text.trim()&&!files.length))return
-  if(media.attachments.value.some(r=>r.status!=='ready')){error.value='请先核对附件状态，未发送消息';return}
+ function sameInputIntent(left:ConversationInputBody,right:ConversationInputBody){
+  return left.message===right.message
+   &&JSON.stringify(left.attachment_ids)===JSON.stringify(right.attachment_ids)
+   &&left.settings.conversation_profile===right.settings.conversation_profile
+   &&left.settings.plan_mode===right.settings.plan_mode
+   &&(left.settings.capability_constraint||null)===(right.settings.capability_constraint||null)
+ }
+ async function sendUnified(text:string,files:string[]):Promise<boolean>{
+  if(admitting||mediaMutation.value||(!text.trim()&&!files.length))return false
+  if(media.attachments.value.some(r=>r.status!=='ready')){error.value='请先核对附件状态，未发送消息';return false}
   const admissionIdentity=crypto.randomUUID();inputAdmissionIdentity=admissionIdentity
   admitting=true;inputAdmissionBusy.value=true;const requestedOwner=owner(),requestedSession=chat.activeSessionId,content=text.trim()
   let sid='',e=generation
   try{
    sid=await ensure();e=generation
-   if(owner()!==requestedOwner||(requestedSession&&requestedSession!==sid)||!current(e,sid)||!context.value)return
-   if(pendingInput&&pendingInput.body.message!==content)throw Error('上一消息接收结果尚未核实，请先用原消息重试或重新读取队列。')
-   if(!pendingInput)pendingInput={key:crypto.randomUUID(),body:{message:content,attachment_ids:[...files],expected_revision:context.value.revision,
-    settings:{conversation_profile:'unified-v1',plan_mode:planMode.value,capability_constraint:capabilityConstraint.value}}}
-   const submitted=pendingInput
+   if(owner()!==requestedOwner||(requestedSession&&requestedSession!==sid)||!current(e,sid)||!context.value)return false
+   const requestedBody:ConversationInputBody={message:content,attachment_ids:[...files],expected_revision:context.value.revision,
+    settings:{conversation_profile:'unified-v1',plan_mode:planMode.value,capability_constraint:capabilityConstraint.value}}
+   let submitted=pendingInputsBySession.get(sid)
+   if(submitted&&!sameInputIntent(submitted.body,requestedBody))
+    throw Error('上一消息接收结果尚未核实；当前文字、附件或设置已变化，没有提交新内容。请恢复原请求并重试，或重新读取队列后再继续。')
+   if(!submitted){submitted={key:crypto.randomUUID(),body:requestedBody};pendingInputsBySession.set(sid,submitted)}
    const response=await submitConversationInput(sid,submitted.body,submitted.key)
-   if(!current(e,sid)||owner()!==requestedOwner)return
+   if(!current(e,sid)||owner()!==requestedOwner)return false
    if(!response.data?.receipt?.input_id)throw Error('消息接收回执尚未核实，原草稿保留')
-   pendingInput=null;error.value=''
+   pendingInputsBySession.delete(sid);error.value=''
    if(draft.value.trim()===content)draft.value=''
    media.takeAttachmentsByFileIds?.(submitted.body.attachment_ids)
    applyInboxReceipt(response.data,e,sid)
+   return true
   }catch(err){if(current(e,sid)&&owner()===requestedOwner){
-   if(err&&typeof err==='object'&&'status' in err&&[400,403,404,409].includes(Number(err.status)))pendingInput=null
+   if(err&&typeof err==='object'&&'status' in err&&[400,403,404].includes(Number(err.status)))pendingInputsBySession.delete(sid)
    error.value=err instanceof Error?err.message:'接收结果尚未确认，原草稿保留'
-  }}
+  }return false}
   finally{if(inputAdmissionIdentity===admissionIdentity){inputAdmissionIdentity=null;admitting=false;inputAdmissionBusy.value=false}}
  }
  async function mutateInbox(action:InboxMutation['action'],inputId?:string,message?:string){
@@ -928,7 +965,7 @@ export const useAgentTaskStore=defineStore('agentTask',()=>{
   }catch(err){if(current(e,sid))error.value=err instanceof Error?err.message:'移除附件失败，原选择保留'}
   finally{if(current(e,sid))mediaMutation.value=false}
  }
- async function send(text=draft.value,files:string[]=[]){
+ async function send(text=draft.value,files:string[]=[]):Promise<boolean|void>{
    if(unifiedConversationEnabled)return sendUnified(text,files)
    const hasLoadedCurrentRun=!!activeRunId.value&&runControlSnapshot.value?.run_id===activeRunId.value
    if((busy.value&&!hasLoadedCurrentRun)||admitting||followupBusy.value||mediaMutation.value||!text.trim())return

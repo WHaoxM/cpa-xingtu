@@ -7,7 +7,7 @@
  * - Student MEMORY.md remains shared LTM by design (not chat STM)
  */
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { AIMessage, MessagePart } from '@/types'
 import { getApiMode } from '@/api/config'
 import {
@@ -89,13 +89,46 @@ function resolveUserId(): string {
 export const useAgentChatStore = defineStore(
   'agentChat',
   () => {
+    const user = useUserStore()
     const conversations = ref<AgentConversation[]>([])
     const activeSessionId = ref<string | null>(null)
     const bootstrapped = ref(false)
     const switching = ref(false)
     const sessionListError = ref('')
     const historyError = ref('')
-    const userScopeId = ref<string | null>(null)
+    const userScopeId = ref<string | null>(resolveUserId() || null)
+    let ownerGeneration = 0
+    let switchSequence = 0
+    let sessionListRequestSequence = 0
+    let newConversationPromise: Promise<string | null> | null = null
+    const historyRequestSequences = new Map<string, number>()
+
+    function alignOwnerScope(): string {
+      const ownerId = resolveUserId()
+      if (userScopeId.value !== (ownerId || null)) {
+        ownerGeneration++
+        userScopeId.value = ownerId || null
+        conversations.value = []
+        activeSessionId.value = null
+        clearAgentSessionId()
+        bootstrapped.value = false
+        switching.value = false
+        sessionListRequestSequence++
+        newConversationPromise = null
+        historyRequestSequences.clear()
+        sessionListError.value = ''
+        historyError.value = ''
+      }
+      return ownerId
+    }
+
+    function isOwnerScopeCurrent(ownerId: string, generation: number): boolean {
+      return generation === ownerGeneration
+        && resolveUserId() === ownerId
+        && userScopeId.value === (ownerId || null)
+    }
+
+    watch(() => user.currentUser?.id, () => { alignOwnerScope() }, { flush: 'sync' })
 
     const activeConversation = computed(() =>
       conversations.value.find(c => c.sessionId === activeSessionId.value) || null,
@@ -148,13 +181,16 @@ export const useAgentChatStore = defineStore(
 
     async function refreshSessionList(): Promise<boolean> {
       if (getApiMode() !== 'http') return true
-      const ownerId = resolveUserId()
+      const ownerId = alignOwnerScope()
+      const generation = ownerGeneration
+      const requestSequence = ++sessionListRequestSequence
       if (!ownerId) {
         sessionListError.value = '登录状态已失效，请重新登录后查看历史对话。'
         return false
       }
       try {
         const rows = await listSessions(ownerId, 40)
+        if (!isOwnerScopeCurrent(ownerId, generation) || requestSequence !== sessionListRequestSequence) return false
         const serverIds = new Set(rows.map(row => row.session_id).filter(Boolean))
         conversations.value = conversations.value.filter(c => serverIds.has(c.sessionId))
         if (activeSessionId.value && !serverIds.has(activeSessionId.value)) {
@@ -168,6 +204,7 @@ export const useAgentChatStore = defineStore(
         sessionListError.value = ''
         return true
       } catch (e) {
+        if (!isOwnerScopeCurrent(ownerId, generation) || requestSequence !== sessionListRequestSequence) return false
         console.warn('[agentChat] listSessions failed', e)
         sessionListError.value = e instanceof Error ? e.message : '历史对话列表暂时无法读取。'
         return false
@@ -175,33 +212,74 @@ export const useAgentChatStore = defineStore(
     }
 
     async function hydrateSession(sessionId: string): Promise<void> {
+      const ownerId = alignOwnerScope()
+      const generation = ownerGeneration
       const conv = conversations.value.find(c => c.sessionId === sessionId)
       if (!conv || conv.hydrated) return
       if (getApiMode() !== 'http') {
         conv.hydrated = true
         return
       }
-      historyError.value = ''
+      if(activeSessionId.value===sessionId)historyError.value = ''
+      const requestKey = `${ownerId}|${sessionId}`
+      const requestSequence = (historyRequestSequences.get(requestKey) || 0) + 1
+      historyRequestSequences.set(requestKey, requestSequence)
       try {
         const hist = await getSessionHistory(sessionId, 80)
-        conv.messages = mapHistoryToMessages(hist)
-        conv.hydrated = true
-        if (!conv.title || conv.title === '新对话') {
-          const firstUser = conv.messages.find(m => m.role === 'user')
-          if (firstUser) conv.title = titleFromText(firstUser.content)
+        if (!isOwnerScopeCurrent(ownerId, generation) || historyRequestSequences.get(requestKey) !== requestSequence) return
+        const current = conversations.value.find(c => c.sessionId === sessionId)
+        if (!current) return
+        const serverMessages=mapHistoryToMessages(hist)
+        const serverIds=new Set(serverMessages.map(message=>message.id))
+        const taskOverlaysById=new Map(current.messages
+          .filter(message=>message.id.startsWith('task-user-')||message.id.startsWith('task-reply-'))
+          .map(message=>[message.id,message]))
+        for(const message of serverMessages){
+          const overlay=taskOverlaysById.get(message.id)
+          if(!overlay)continue
+          if(!message.content.trim()&&overlay.content.trim())message.content=overlay.content
+          if(!message.parts?.length&&overlay.parts?.length)message.parts=overlay.parts
+          if(!message.attachments?.length&&overlay.attachments?.length)message.attachments=overlay.attachments
+        }
+        const taskOverlays=current.messages.filter(message=>
+          (message.id.startsWith('task-user-')||message.id.startsWith('task-reply-'))&&!serverIds.has(message.id))
+        const merged=[...serverMessages]
+        for(const overlay of taskOverlays){
+          const runId=overlay.id.startsWith('task-user-')?overlay.id.slice('task-user-'.length):overlay.id.slice('task-reply-'.length)
+          if(overlay.id.startsWith('task-user-')){
+            const replyIndex=merged.findIndex(message=>message.id===`task-reply-${runId}`)
+            merged.splice(replyIndex>=0?replyIndex:merged.length,0,overlay)
+          }else{
+            const userIndex=merged.findIndex(message=>message.id===`task-user-${runId}`)
+            const replyIndex=merged.findIndex(message=>message.id===`task-reply-${runId}`)
+            if(replyIndex>=0)continue
+            merged.splice(userIndex>=0?userIndex+1:merged.length,0,overlay)
+          }
+        }
+        current.messages = merged
+        current.hydrated = true
+        if (!current.title || current.title === '新对话') {
+          const firstUser = current.messages.find(m => m.role === 'user')
+          if (firstUser) current.title = titleFromText(firstUser.content)
         }
       } catch (e) {
+        if (!isOwnerScopeCurrent(ownerId, generation) || historyRequestSequences.get(requestKey) !== requestSequence) return
         console.warn('[agentChat] hydrate failed', e)
-        historyError.value = e instanceof Error ? e.message : '这段对话暂时无法读取，请重试。'
+        if(activeSessionId.value===sessionId)historyError.value = e instanceof Error ? e.message : '这段对话暂时无法读取，请重试。'
       }
     }
 
     async function switchSession(sessionId: string): Promise<void> {
       if (!sessionId) return
+      const ownerId = alignOwnerScope()
+      const generation = ownerGeneration
       if (sessionId === activeSessionId.value) {
         if (getApiMode() === 'http') await hydrateSession(sessionId)
         return
       }
+      if(switching.value)return
+      const sequence = ++switchSequence
+      const isCurrentSwitch = () => sequence === switchSequence && isOwnerScopeCurrent(ownerId, generation)
       switching.value = true
       try {
         historyError.value = ''
@@ -211,61 +289,88 @@ export const useAgentChatStore = defineStore(
           upsertMeta({ session_id: sessionId, title: '对话', status: 'active' })
         }
         await hydrateSession(sessionId)
+        if (!isCurrentSwitch()) return
       } finally {
-        switching.value = false
+        if (isCurrentSwitch()) switching.value = false
       }
     }
 
     async function startNewConversation(opts?: { archivePrevious?: boolean }): Promise<string | null> {
-      if (getApiMode() === 'http' && (!resolveUserId() || sessionListError.value)) return null
+      if(newConversationPromise)return newConversationPromise
+      if(switching.value)return null
+      const ownerId = alignOwnerScope()
+      const generation = ownerGeneration
+      if (getApiMode() === 'http' && (!ownerId || sessionListError.value)) return null
       const prev = activeSessionId.value
       const prevConv = activeConversation.value
       const hadUser = Boolean(prevConv?.messages.some(m => m.role === 'user'))
 
       // New backend session → empty STM (history/blackboard/summary). Do not reuse prev id.
-      clearAgentSessionId()
-      try {
-        const created = await createSession(resolveUserId())
-        const sid = created.session_id
-        if (!sid) return null
-        setAgentSessionId(sid)
-        upsertMeta(
-          {
-            session_id: sid,
-            title: '新对话',
-            status: 'active',
-            updated_at: new Date().toISOString(),
-            message_count: 0,
-          },
-          [],
-          true,
-        )
-        activeSessionId.value = sid
+      switching.value=true
+      let operation!:Promise<string|null>
+      operation=(async()=>{
+        try {
+          const created = await createSession(ownerId)
+          const sid = created.session_id
+          if (!sid) return null
+          if (!isOwnerScopeCurrent(ownerId, generation)) {
+            if (getAgentSessionId() === sid) clearAgentSessionId()
+            return null
+          }
+          sessionListRequestSequence++
+          setAgentSessionId(sid)
+          upsertMeta(
+            {
+              session_id: sid,
+              title: '新对话',
+              status: 'active',
+              updated_at: new Date().toISOString(),
+              message_count: 0,
+            },
+            [],
+            true,
+          )
+          activeSessionId.value = sid
 
-        // Optional archive: default keep previous thread switchable (Claude/Qoder style)
-        if (opts?.archivePrevious === true && prev && hadUser && prev !== sid) {
-          archiveSession(prev).then(() => {
-            touchConversation(prev, { status: 'archived' })
-          }).catch(() => {})
+          // Optional archive: default keep previous thread switchable (Claude/Qoder style)
+          if (opts?.archivePrevious === true && prev && hadUser && prev !== sid) {
+            archiveSession(prev).then(() => {
+              if (!isOwnerScopeCurrent(ownerId, generation)) return
+              touchConversation(prev, { status: 'archived' })
+            }).catch(() => {})
+          }
+          return sid
+        } catch (e) {
+          console.warn('[agentChat] startNewConversation failed', e)
+          return null
+        } finally {
+          if(newConversationPromise===operation){newConversationPromise=null;if(isOwnerScopeCurrent(ownerId,generation))switching.value=false}
         }
-        return sid
-      } catch (e) {
-        console.warn('[agentChat] startNewConversation failed', e)
-        return null
-      }
+      })()
+      newConversationPromise=operation
+      return operation
     }
 
     async function ensureActiveSession(): Promise<string> {
+      const ownerId = alignOwnerScope()
+      const generation = ownerGeneration
       if (getApiMode() === 'http' && (!resolveUserId() || sessionListError.value)) {
         throw new Error(sessionListError.value || '登录状态已失效，请重新登录后继续。')
       }
       const current = activeSessionId.value || getAgentSessionId()
+      const activeSessionAtStart = activeSessionId.value
       if (current) {
         const conv = conversations.value.find(c => c.sessionId === current)
         if (getApiMode() === 'http' && conv && !conv.hydrated) {
           await hydrateSession(current)
+          if (!isOwnerScopeCurrent(ownerId, generation)
+            || activeSessionId.value !== activeSessionAtStart
+            || (!!activeSessionId.value && activeSessionId.value !== current))
+            throw new Error('会话已切换，请在当前会话重新提交。')
           if (!conv.hydrated) throw new Error(historyError.value || '历史对话暂时无法读取，请重试。')
         }
+        if (!isOwnerScopeCurrent(ownerId, generation) || (activeSessionId.value && activeSessionId.value !== current))
+          throw new Error('会话已切换，请在当前会话重新提交。')
         setAgentSessionId(current)
         activeSessionId.value = current
         if (!conversations.value.some(c => c.sessionId === current)) {
@@ -274,13 +379,12 @@ export const useAgentChatStore = defineStore(
         return current
       }
       const sid = await startNewConversation({ archivePrevious: false })
+      if (!isOwnerScopeCurrent(ownerId, generation)) throw new Error('账号已切换，请在当前账号重新提交。')
       if (!sid) throw new Error('无法创建会话')
       return sid
     }
 
-    function addMessage(message: Omit<AIMessage, 'id'> & {id?:string}): AIMessage {
-      const sid = activeSessionId.value
-      if (!sid) throw new Error('无活跃会话')
+    function addMessageToSession(sid: string, message: Omit<AIMessage, 'id'> & {id?:string}): AIMessage {
       const conv = conversations.value.find(c => c.sessionId === sid)
       if (!conv) throw new Error('会话不存在')
       const row: AIMessage = {
@@ -304,12 +408,25 @@ export const useAgentChatStore = defineStore(
       return row
     }
 
+    function addMessage(message: Omit<AIMessage, 'id'> & {id?:string}): AIMessage {
+      const sid = activeSessionId.value
+      if (!sid) throw new Error('无活跃会话')
+      return addMessageToSession(sid, message)
+    }
+
     async function removeConversation(sessionId: string): Promise<void> {
+      const ownerId = alignOwnerScope()
+      const generation = ownerGeneration
       try {
-        await deleteSession(sessionId)
+        const deleted = await deleteSession(sessionId)
+        if (!deleted || !isOwnerScopeCurrent(ownerId, generation)) return
       } catch (e) {
         console.warn('[agentChat] delete failed', e)
+        if (isOwnerScopeCurrent(ownerId, generation)) historyError.value = e instanceof Error ? e.message : '删除对话失败，请稍后重试。'
+        return
       }
+      if (!isOwnerScopeCurrent(ownerId, generation)) return
+      sessionListRequestSequence++
       conversations.value = conversations.value.filter(c => c.sessionId !== sessionId)
       if (activeSessionId.value === sessionId) {
         const next = conversations.value.find(c => c.status !== 'archived')
@@ -319,18 +436,13 @@ export const useAgentChatStore = defineStore(
     }
 
     async function bootstrap(): Promise<void> {
+      const ownerId = alignOwnerScope()
+      const generation = ownerGeneration
       if (getApiMode() === 'http') {
-        const ownerId = resolveUserId()
         if (!ownerId) {
           sessionListError.value = '登录状态已失效，请重新登录后查看历史对话。'
           bootstrapped.value = false
           return
-        }
-        if (userScopeId.value !== ownerId) {
-          conversations.value = []
-          activeSessionId.value = null
-          clearAgentSessionId()
-          userScopeId.value = ownerId
         }
         // A component remount (including logout and login again) must read the
         // user's current server sessions and transcript instead of trusting a
@@ -338,8 +450,9 @@ export const useAgentChatStore = defineStore(
         for (const conversation of conversations.value) conversation.hydrated = false
         bootstrapped.value = true
         const loaded = await refreshSessionList()
+        if (!isOwnerScopeCurrent(ownerId, generation)) return
         if (!loaded) {
-          bootstrapped.value = false
+          if (sessionListError.value) bootstrapped.value = false
           return
         }
         const preferred = conversations.value.find(c => c.sessionId === activeSessionId.value)?.sessionId
@@ -380,6 +493,7 @@ export const useAgentChatStore = defineStore(
       startNewConversation,
       ensureActiveSession,
       addMessage,
+      addMessageToSession,
       removeConversation,
       hydrateSession,
     }
