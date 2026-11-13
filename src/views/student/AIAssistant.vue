@@ -95,16 +95,31 @@ const artifactReturnFocus = ref<HTMLElement | null>(null)
 const selectionToolbar = ref<{ text: string; left: number; top: number; sessionId: string } | null>(null)
 const loading = ref(false)
 let legacySendSequence = 0
+const isHttpMode = computed(() => getApiMode() === 'http')
 const composerRestoring = ref(getApiMode() === 'http')
+const sessionViewReady = ref(false)
+const sessionRestoreError = ref('')
+const sessionTransitionLabel = ref('正在恢复所选对话…')
+const sessionRestorePending = computed(() => !sessionViewReady.value
+  || (isHttpMode.value && (composerRestoring.value || agentChat.switching
+    || (taskCompanionEnabled && !!agentChat.activeSessionId && task.sessionId === agentChat.activeSessionId
+      && !task.context && !task.error)
+    || (taskCompanionEnabled && !!agentChat.activeSessionId && task.sessionId === agentChat.activeSessionId
+      && !!task.activeRunId && task.runControlSnapshot?.run_id !== task.activeRunId && !task.runControlError))))
+const sessionViewError = computed(() => sessionRestoreError.value || agentChat.sessionListError || agentChat.historyError
+  || (isHttpMode.value && taskCompanionEnabled && !!agentChat.activeSessionId
+    && task.sessionId === agentChat.activeSessionId && !task.context ? task.error : '')
+  || (taskCompanionEnabled && !!agentChat.activeSessionId && !messages.value.length
+    && !!task.activeRunId && task.runControlError ? task.runControlError : ''))
 watch(()=>task.busy,value=>{if(taskCompanionEnabled)loading.value=value})
 watch(()=>resolveStudentId(),()=>{legacySendSequence++;if(!unifiedConversationEnabled)loading.value=false},{flush:'sync'})
 const sessionStartError = ref('')
 const sidebarOpen = ref(true)
-const isInitialState = computed(() => messages.value.length === 0)
 const visibleAgentRunState = computed(() => taskCompanionEnabled && interactionMode.value === 'agent'
   && (!!task.runControlSnapshot || !!task.runControlError))
-const isEmptyChat = computed(() => isInitialState.value && !visibleAgentRunState.value)
-const isHttpMode = computed(() => getApiMode() === 'http')
+const isInitialState = computed(() => !sessionRestorePending.value && !sessionViewError.value
+  && messages.value.length === 0 && !visibleAgentRunState.value)
+const isEmptyChat = computed(() => isInitialState.value)
 function taskRunIdForMessage(message: AIMessage): string {
   if (!taskCompanionEnabled || interactionMode.value !== 'agent') return ''
   for (const prefix of ['task-user-', 'task-reply-']) {
@@ -304,9 +319,18 @@ onMounted(async () => {
   window.addEventListener('resize', closeSelectionToolbar)
   try {
     await agentChat.bootstrap()
+    if (agentChat.sessionListError) {
+      sessionRestoreError.value = agentChat.sessionListError
+      return
+    }
     const requestedSession = typeof route.query.session_id === 'string' ? route.query.session_id : ''
-    if (requestedSession && agentChat.conversations.some(c => c.sessionId === requestedSession)) {
+    if (requestedSession) {
+      sessionTransitionLabel.value = '正在恢复所选对话…'
       await onSelectConversation(requestedSession, true)
+    }
+    if (agentChat.historyError) {
+      sessionRestoreError.value = agentChat.historyError
+      return
     }
     if (taskCompanionEnabled) await task.ensure()
     const requestedMode = route.query.interaction_mode
@@ -314,18 +338,52 @@ onMounted(async () => {
       setInteractionMode(requestedMode)
     }
     if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
+  } catch (error) {
+    sessionRestoreError.value = error instanceof Error ? error.message : '当前对话暂时无法恢复，请重试读取。'
   } finally {
+    sessionViewReady.value = true
     composerRestoring.value = false
   }
 })
 
+let deferredRouteSessionId = ''
+
 // Keep the selected task in the existing deep link, not private browser caches.
 // Wait until an incoming link has been restored before reflecting selection.
-watch([() => agentChat.activeSessionId, composerRestoring], ([sid, restoring]) => {
-  if (taskCompanionEnabled && !restoring && sid && route.query.session_id !== sid) {
+watch([() => agentChat.activeSessionId, composerRestoring, sessionViewReady, sessionViewError, sessionRestorePending], ([sid, restoring, ready, error, pending]) => {
+  if (taskCompanionEnabled && ready && !restoring && !pending && !error && sid
+    && (!deferredRouteSessionId || deferredRouteSessionId === sid) && route.query.session_id !== sid) {
     void router.replace({query:{...route.query,session_id:sid}})
   }
 })
+
+watch(() => route.query.session_id, rawSessionId => {
+  if (typeof rawSessionId !== 'string' || !rawSessionId) {
+    deferredRouteSessionId = ''
+    return
+  }
+  if (rawSessionId === agentChat.activeSessionId) {
+    deferredRouteSessionId = ''
+    return
+  }
+  if (!sessionViewReady.value || sessionRestorePending.value) {
+    deferredRouteSessionId = rawSessionId
+    return
+  }
+  deferredRouteSessionId = ''
+  void onSelectConversation(rawSessionId)
+}, { flush: 'post' })
+
+watch([sessionViewReady, sessionRestorePending], ([ready, pending]) => {
+  const targetSessionId = deferredRouteSessionId
+  if (!ready || pending || !targetSessionId) return
+  if (targetSessionId === agentChat.activeSessionId) {
+    deferredRouteSessionId = ''
+    return
+  }
+  deferredRouteSessionId = ''
+  void onSelectConversation(targetSessionId)
+}, { flush: 'post' })
 
 /** Transport modes remain available, but task intent leads the UI rather than technical labels. */
 type InteractionMode = 'ask' | 'agent' | 'experts'
@@ -346,10 +404,11 @@ const composerBusy = computed(() => unifiedConversationEnabled?task.inputAdmissi
 // Task admission clears its draft on acknowledgement; keep that short phase
 // locked. Ordinary reply requests clear before awaiting, so their next draft
 // can be edited safely while sending remains guarded by composerBusy.
-const composerReadOnly = computed(() => composerRestoring.value
+const composerReadOnly = computed(() => sessionRestorePending.value || !!sessionViewError.value || composerRestoring.value
   || (unifiedConversationEnabled && task.inputAdmissionBusy)
   || (!unifiedConversationEnabled && composerBusy.value && interactionMode.value === 'agent'))
 const composerPlaceholder = computed(() => {
+  if (sessionRestorePending.value) return sessionTransitionLabel.value
   if (composerRestoring.value) return '正在恢复对话…'
   if (composerBusy.value) return composerReadOnly.value ? '正在发送，请稍候…' : '可以先写下一条消息…'
   if(unifiedConversationEnabled){
@@ -469,6 +528,7 @@ function onComposerKeydown(event: KeyboardEvent): void {
 }
 
 function toggleComposerMenu() {
+  if (composerReadOnly.value) return
   closeMentionMenu()
   composerMenuOpen.value = !composerMenuOpen.value
   composerMenuSection.value = 'main'
@@ -476,7 +536,7 @@ function toggleComposerMenu() {
 }
 
 function openModeMenu() {
-  if (loading.value || composerRestoring.value) return
+  if (loading.value || composerReadOnly.value) return
   closeMentionMenu()
   composerMenuOpen.value = true
   composerMenuSection.value = 'mode'
@@ -504,6 +564,7 @@ function onModeMenuKeydown(event: KeyboardEvent) {
 }
 
 function openExpertDirectory() {
+  if (composerReadOnly.value) return
   if (loading.value&&!unifiedConversationEnabled) return
   if(unifiedConversationEnabled){composerMenuOpen.value=true;composerMenuSection.value='experts';return}
   closeComposerMenu()
@@ -512,7 +573,7 @@ function openExpertDirectory() {
 }
 
 function chooseExpert(expert: WorkspaceExpert, prompt?: string) {
-  if ((loading.value&&!unifiedConversationEnabled)||task.inputAdmissionBusy) return
+  if (composerReadOnly.value || (loading.value&&!unifiedConversationEnabled)||task.inputAdmissionBusy) return
   if(unifiedConversationEnabled){
     const constraint=capabilityConstraints[expert.id]
     if(!constraint)return
@@ -670,7 +731,7 @@ const conversationItems = computed(() => {
       ...conversation,
       id: conversation.sessionId,
       label: displayUserText(conversation.title || '') || '新对话',
-      disabled: (loading.value&&!unifiedConversationEnabled) || agentChat.switching,
+      disabled: (loading.value&&!unifiedConversationEnabled) || agentChat.switching || sessionRestorePending.value,
     }))
 })
 
@@ -724,7 +785,7 @@ async function reconcileComposerAfterComposition(scopeKey: string) {
   if (!sender) return
   await sender.nextTick()
   await sender.nextTick()
-  if (composerInputRef.value?.getSender() !== sender || sender.chatEditor.isComposition || composerRestoring.value
+  if (composerInputRef.value?.getSender() !== sender || sender.chatEditor.isComposition || composerReadOnly.value
     || !scopeKey || scopeKey !== composerScopeKey() || scopeKey !== composerCompositionScope) return
   const actualText = sender.getText()
   if (!composerDraftSynchronizer.shouldIgnoreChange(actualText)) {
@@ -757,7 +818,7 @@ onBeforeUnmount(() => {
 })
 
 function onSenderChange() {
-  if (composerRestoring.value || composerIsComposing()) return
+  if (composerReadOnly.value || composerIsComposing()) return
   const actualText = composerInputRef.value?.getModelValue().text || ''
   if (composerDraftSynchronizer.shouldIgnoreChange(actualText)) return
   inputMessage.value = actualText
@@ -765,7 +826,7 @@ function onSenderChange() {
 }
 
 function onSenderSubmit() {
-  if (composerRestoring.value) return
+  if (composerReadOnly.value) return
   if (composerIsComposing()) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再发送。'
     return
@@ -804,6 +865,7 @@ function onAttachmentDelete(item: { uid?: string | number }) {
 }
 
 async function prepareTask(prompt: string) {
+  if (composerReadOnly.value) return
   if (composerIsComposing()) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再继续。'
     return
@@ -951,7 +1013,7 @@ async function sendMessage(
   preset?: string,
   explicitHandoff?: { handoffId: string; action: 'start' | 'answer' },
 ) {
-  if (composerRestoring.value) return
+  if (composerReadOnly.value) return
   if (composerIsComposing()) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再发送。'
     return
@@ -1177,16 +1239,80 @@ function startActionPlan(handoffId: string) {
   void sendMessage('把这项差距变成一周行动计划', { handoffId, action: 'start' })
 }
 
+async function retrySessionRestore() {
+  if (sessionRestorePending.value) return
+  sessionRestoreError.value = ''
+  composerRestoring.value = true
+  sessionTransitionLabel.value = '正在重新读取所选对话…'
+  try {
+    if (agentChat.sessionListError) {
+      const loaded = await agentChat.refreshSessionList()
+      if (!loaded || agentChat.sessionListError) throw new Error(agentChat.sessionListError || '历史对话列表暂时无法读取。')
+    }
+    const requestedSession = typeof route.query.session_id === 'string' ? route.query.session_id : ''
+    const targetSession = requestedSession || agentChat.activeSessionId || ''
+    if (targetSession) await agentChat.switchSession(targetSession)
+    else await agentChat.bootstrap()
+    if (agentChat.sessionListError) throw new Error(agentChat.sessionListError)
+    if (agentChat.historyError) throw new Error(agentChat.historyError)
+    if (taskCompanionEnabled) {
+      if (targetSession && task.sessionId === targetSession) await task.restore()
+      else await task.ensure()
+      if (targetSession && task.sessionId === targetSession && !task.context) {
+        throw new Error(task.error || '任务状态暂时无法读取。')
+      }
+    }
+  } catch (error) {
+    sessionRestoreError.value = error instanceof Error ? error.message : '当前对话暂时无法恢复，请重试读取。'
+  } finally {
+    sessionViewReady.value = true
+    composerRestoring.value = false
+    sessionTransitionLabel.value = '正在恢复所选对话…'
+  }
+}
+
+function canReuseCurrentBlankSession(): boolean {
+  const sessionId = agentChat.activeSessionId
+  const conversation = agentChat.activeConversation
+  const hasRouteReference = typeof route.query.task_id === 'string' || typeof route.query.resource_uri === 'string'
+  const pendingInteractions = task.activeRunId
+    ? task.interactionsByRun[task.activeRunId]?.some(row => row.status === 'pending') || false
+    : false
+  return !!sessionId && !!conversation && conversation.messages.length === 0 && messages.value.length === 0
+    && conversation.hydrated
+    && !inputMessage.value.trim() && attachments.value.length === 0
+    && !pendingTaskRef.value && !pendingResourceUri.value && !hasRouteReference
+    && !task.pendingFollowupConfirmation && !task.retryableFollowup && !task.retryableNewTask
+    && !task.context?.turns?.length && !task.context?.inbox?.length
+    && !task.context?.composer_files?.length && !task.context?.latest_result
+    && !task.context?.active_run_id && !task.context?.last_run_id
+    && !task.activeRunId && !task.runControlSnapshot && !pendingInteractions
+    && !loading.value && !isProcessing.value && !isThinking.value && !streamingMsgId.value
+    && !task.busy && !task.inputAdmissionBusy && !task.inboxBusy && !task.runControlBusy
+    && !task.interactionBusy && !task.followupBusy && !task.transfer && !task.error && !attachmentsBusy.value
+    && !selectedExpert.value && !task.capabilityConstraint && !task.planMode
+    && interactionMode.value === 'agent' && workspaceView.value === 'chat'
+    && !sessionViewError.value && !sessionRestorePending.value
+}
+
 async function clearChat() {
-  if (composerRestoring.value) return
+  if (sessionRestorePending.value || sessionViewError.value || composerRestoring.value || agentChat.switching) return
   if (composerIsComposing()) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再新建会话。'
     return
   }
   sessionStartError.value=''
   onSenderChange()
+  if (canReuseCurrentBlankSession()) {
+    closeComposerMenu()
+    workspaceView.value = 'chat'
+    if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
+    return
+  }
+  sessionRestoreError.value = ''
+  sessionTransitionLabel.value = '正在创建新对话…'
   const createdSession=await agentChat.startNewConversation()
-  if(!createdSession){sessionStartError.value=agentChat.sessionListError||'新会话暂时无法创建，原会话与草稿均已保留。';return}
+  if(!createdSession){sessionTransitionLabel.value='正在恢复所选对话…';sessionStartError.value=agentChat.sessionListError||'新会话暂时无法创建，原会话与草稿均已保留。';return}
   closeSelectionToolbar()
   closeArtifactPanel(false)
   legacySendSequence++
@@ -1211,13 +1337,16 @@ async function clearChat() {
 async function onSelectConversation(sessionId: string, initialRestore = false) {
   closeSelectionToolbar()
   closeArtifactPanel(false)
-  if ((!initialRestore && loading.value&&!unifiedConversationEnabled) || (composerRestoring.value && !initialRestore)) return
+  if ((!initialRestore && loading.value && !unifiedConversationEnabled)
+    || (!initialRestore && (composerRestoring.value || sessionRestorePending.value))) return
   if (sessionId === agentChat.activeSessionId) {
     workspaceView.value = 'chat'
     closeComposerMenu()
     if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
     return
   }
+  if (!initialRestore) sessionRestoreError.value = ''
+  sessionTransitionLabel.value = '正在恢复所选对话…'
   if (composerIsComposing()) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再切换会话。'
     return
@@ -1240,11 +1369,17 @@ async function onSelectConversation(sessionId: string, initialRestore = false) {
   composerRestoring.value = isHttpMode.value
   try {
     await agentChat.switchSession(sessionId)
+    if (agentChat.historyError) sessionRestoreError.value = agentChat.historyError
     if (window.matchMedia('(max-width: 760px)').matches) sidebarOpen.value = false
     await nextTick()
     scrollToBottom()
+  } catch (error) {
+    sessionRestoreError.value = error instanceof Error ? error.message : '当前对话暂时无法恢复，请重试读取。'
   } finally {
-    if (!initialRestore) composerRestoring.value = false
+    if (!initialRestore) {
+      composerRestoring.value = false
+      sessionTransitionLabel.value = '正在恢复所选对话…'
+    }
   }
 }
 
@@ -1259,7 +1394,7 @@ function openFilePicker() {
 }
 
 async function uploadSelectedFiles(files: FileList | File[]) {
-  if (!files.length) return
+  if (!files.length || composerReadOnly.value) return
   try {
     await agentChat.ensureActiveSession()
   } catch (err) {
@@ -1342,7 +1477,7 @@ function displayThinkingParas(thinking: string): string[] {
         :items="conversationItems"
         :active-session-id="agentChat.activeSessionId || ''"
         :session-list-error="agentChat.sessionListError"
-        :busy="(loading && !unifiedConversationEnabled) || composerRestoring"
+        :busy="(loading && !unifiedConversationEnabled) || composerRestoring || sessionRestorePending || !!sessionViewError"
         :switching="agentChat.switching"
         :view="workspaceView"
         @home="router.push('/app/dashboard')"
@@ -1385,7 +1520,7 @@ function displayThinkingParas(thinking: string): string[] {
         <button
           type="button"
           class="ai-topbar__reset ai-topbar__reset--new"
-          :disabled="loading"
+          :disabled="loading || composerRestoring || agentChat.switching || sessionRestorePending || !!sessionViewError"
           @click="clearChat"
         >
           <Icon icon="lucide:plus" :width="14" />
@@ -1397,17 +1532,21 @@ function displayThinkingParas(thinking: string): string[] {
 
       <template v-else>
 
-      <p v-if="agentChat.historyError" class="ai-history-error" role="alert">
-        {{ agentChat.historyError }}
-        <button
-          type="button"
-          :disabled="!agentChat.activeSessionId"
-          @click="agentChat.activeSessionId && agentChat.switchSession(agentChat.activeSessionId)"
-        >重新读取这段对话</button>
-      </p>
-
-      <div ref="messagesContainer" class="ai-messages" :class="{ 'ai-messages--empty': isEmptyChat }" @scroll="closeSelectionToolbar">
-        <template v-if="isInitialState">
+      <div ref="messagesContainer" class="ai-messages" :class="{ 'ai-messages--empty': isEmptyChat, 'ai-messages--session-state': sessionRestorePending || !!sessionViewError }" @scroll="closeSelectionToolbar">
+        <div v-if="sessionRestorePending" class="ai-session-state" role="status" aria-live="polite">
+          <span class="ai-session-state__spinner" aria-hidden="true" />
+          <span>{{ sessionTransitionLabel }}</span>
+        </div>
+        <div v-else-if="sessionViewError" class="ai-session-state ai-session-state--error" role="alert">
+          <Icon icon="lucide:circle-alert" :width="18" aria-hidden="true" />
+          <div class="ai-session-state__copy">
+            <strong>当前对话尚未恢复</strong>
+            <p>{{ sessionViewError }}</p>
+            <small>没有切换显示其他对话内容。</small>
+          </div>
+          <button type="button" :disabled="sessionRestorePending" @click="retrySessionRestore">重新读取</button>
+        </div>
+        <template v-else-if="isInitialState">
           <div class="welcome">
             <GlowCloud v-if="isEmptyChat" class="welcome__companion" :background="true" />
             <Welcome
@@ -1605,12 +1744,12 @@ function displayThinkingParas(thinking: string): string[] {
         <div class="ai-composer__context">
           <button v-if="!unifiedConversationEnabled" type="button" class="composer-mode"
             :aria-expanded="composerMenuOpen && composerMenuSection === 'mode'" aria-haspopup="menu"
-            :title="currentMode?.tip" :disabled="loading || composerRestoring" @click="openModeMenu">
+            :title="currentMode?.tip" :disabled="loading || composerReadOnly" @click="openModeMenu">
             <Icon :icon="interactionMode === 'experts' ? 'lucide:users-round' : interactionMode === 'ask' ? 'lucide:message-circle' : 'lucide:sparkles'" :width="15" />
             {{ currentMode?.label }}
             <Icon icon="lucide:chevron-down" :width="13" />
           </button>
-          <label v-if="unifiedConversationEnabled" class="composer-mode"><input v-model="task.planMode" type="checkbox" :disabled="task.inputAdmissionBusy || composerRestoring" />计划模式</label>
+          <label v-if="unifiedConversationEnabled" class="composer-mode"><input v-model="task.planMode" type="checkbox" :disabled="task.inputAdmissionBusy || composerReadOnly" />计划模式</label>
           <span class="ai-composer__mode-hint">{{ unifiedConversationEnabled?(task.planMode?'先审阅计划，再执行':'主对话 · 按需使用能力'):currentMode?.tip }}</span>
           <span v-if="unifiedConversationEnabled&&task.conversationConnection==='reconnecting'" class="ai-composer__mode-hint" role="status">实时连接暂时中断，正在从已确认位置续读。</span>
         </div>
@@ -1661,8 +1800,8 @@ function displayThinkingParas(thinking: string): string[] {
           </button>
           <p v-if="!composerMentionOptions.length" class="composer-mention-menu__empty">目前没有匹配的可用能力或已关联资料。</p>
         </div>
-        <div class="ai-composer__box" :class="{ 'is-disabled': composerReadOnly }" :aria-busy="composerBusy || composerRestoring">
-          <p v-if="composerRestoring" class="ai-task-reference" role="status">正在恢复对话，稍后即可继续输入。</p>
+        <div class="ai-composer__box" :class="{ 'is-disabled': composerReadOnly }" :aria-busy="composerBusy || sessionRestorePending">
+          <p v-if="sessionRestorePending" class="ai-task-reference" role="status">{{ sessionTransitionLabel }}</p>
           <p v-if="sessionStartError" class="ai-task-reference" role="alert">{{ sessionStartError }}</p>
           <p v-if="routeReferenceSessionMismatch" class="ai-task-reference" role="status">这份待发送引用仍属于原会话；请切回该会话提交，或重新从资料页发起引用。</p>
           <p v-else-if="pendingTaskRef" class="ai-task-reference">已关联这次简历核对，发送后会重新检查可读取的资料。</p>
@@ -1692,15 +1831,15 @@ function displayThinkingParas(thinking: string): string[] {
                 accept=".txt,.md,.json,.csv,.pdf,.doc,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp"
                 @change="onFilesSelected"
               >
-              <button type="button" class="icon-btn icon-btn--plus" title="添加到任务" aria-label="添加到任务" :aria-expanded="composerMenuOpen" :disabled="loading || composerRestoring" @click="toggleComposerMenu">
+              <button type="button" class="icon-btn icon-btn--plus" title="添加到任务" aria-label="添加到任务" :aria-expanded="composerMenuOpen" :disabled="loading || composerReadOnly" @click="toggleComposerMenu">
                 <Icon :icon="composerMenuOpen ? 'lucide:x' : 'lucide:plus'" :width="18" />
               </button>
-              <button type="button" class="icon-btn" title="上传附件" aria-label="上传附件" :disabled="(loading && !unifiedConversationEnabled) || composerRestoring || task.inputAdmissionBusy || attachmentsBusy" @click="openFilePicker"><Icon icon="lucide:paperclip" :width="16" /></button>
+              <button type="button" class="icon-btn" title="上传附件" aria-label="上传附件" :disabled="(loading && !unifiedConversationEnabled) || composerReadOnly || task.inputAdmissionBusy || attachmentsBusy" @click="openFilePicker"><Icon icon="lucide:paperclip" :width="16" /></button>
               <button
                 type="button"
                 class="icon-btn"
                 :class="{ 'is-active': speechListening }"
-                :disabled="loading || composerRestoring || !speechSupported"
+                :disabled="loading || composerReadOnly || !speechSupported"
                 :title="speechSupported ? (speechListening ? '停止语音' : '语音输入') : '当前浏览器不支持语音输入'"
                 @click="toggleSpeech()"
               >
@@ -1717,7 +1856,7 @@ function displayThinkingParas(thinking: string): string[] {
               <button
                 type="button"
                 class="send-btn"
-                :disabled="(!inputMessage.trim() && !readyFileIds().length && !pendingTaskRef && !pendingResourceUri) || composerBusy || composerRestoring || attachmentsBusy"
+                :disabled="(!inputMessage.trim() && !readyFileIds().length && !pendingTaskRef && !pendingResourceUri) || composerBusy || composerReadOnly || attachmentsBusy"
                 :aria-label="composerBusy ? '正在发送' : '发送'"
                 @click="onSenderSubmit"
               >
@@ -1742,7 +1881,7 @@ function displayThinkingParas(thinking: string): string[] {
           <template v-else-if="composerMenuSection === 'mode'">
             <button type="button" class="composer-menu__back" @click="composerMenuSection = 'main'"><Icon icon="lucide:arrow-left" :width="15" />模式</button>
             <div ref="modeMenuRef" role="menu" aria-label="对话模式" @keydown="onModeMenuKeydown">
-            <button v-for="opt in modeOptions" :key="opt.id" type="button" role="menuitemradio" :aria-checked="interactionMode === opt.id" :disabled="loading || composerRestoring" class="composer-menu__mode-option" @click="chooseInteractionMode(opt.id)"><Icon icon="lucide:check" :width="14" :class="{ 'is-hidden': interactionMode !== opt.id }" /><span><strong>{{ opt.label }}</strong><small>{{ opt.tip }}</small></span></button>
+            <button v-for="opt in modeOptions" :key="opt.id" type="button" role="menuitemradio" :aria-checked="interactionMode === opt.id" :disabled="loading || composerReadOnly" class="composer-menu__mode-option" @click="chooseInteractionMode(opt.id)"><Icon icon="lucide:check" :width="14" :class="{ 'is-hidden': interactionMode !== opt.id }" /><span><strong>{{ opt.label }}</strong><small>{{ opt.tip }}</small></span></button>
             </div>
           </template>
           <template v-else>
@@ -2001,8 +2140,7 @@ function displayThinkingParas(thinking: string): string[] {
   color: var(--color-text-muted);
 }
 
-.ai-session-error,
-.ai-history-error {
+.ai-session-error {
   margin: 8px 12px;
   padding: 9px 10px;
   border: 1px solid color-mix(in srgb, #b42318 35%, var(--color-border));
@@ -2013,8 +2151,7 @@ function displayThinkingParas(thinking: string): string[] {
   line-height: 1.5;
 }
 
-.ai-session-error button,
-.ai-history-error button {
+.ai-session-error button {
   display: block;
   margin-top: 6px;
   padding: 0;
@@ -2026,8 +2163,6 @@ function displayThinkingParas(thinking: string): string[] {
   cursor: pointer;
 }
 
-.ai-history-error { margin: 8px 24px 0; }
-.ai-history-error button { display: inline-block; margin: 0 0 0 8px; }
 .ai-task-reference { margin: 0; padding: 8px 12px; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
 
 .ai-main {
@@ -2101,6 +2236,40 @@ function displayThinkingParas(thinking: string): string[] {
   align-items: center;
   justify-content: center;
 }
+.ai-messages--session-state { display: flex; align-items: center; justify-content: center; }
+.ai-session-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(520px, calc(100% - 32px));
+  box-sizing: border-box;
+  margin: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border, #e7e3dc);
+  border-radius: 12px;
+  background: var(--color-surface, #fff);
+  color: var(--color-text-muted, #776e62);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ai-session-state__spinner {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  border: 1.7px solid color-mix(in srgb, var(--color-primary, #bb664b) 24%, transparent);
+  border-top-color: var(--color-primary, #bb664b);
+  border-radius: 50%;
+  animation: ai-session-restore-spin 850ms linear infinite;
+}
+.ai-session-state--error { align-items: flex-start; color: var(--color-danger, #9a4336); }
+.ai-session-state--error > :first-child { flex: 0 0 auto; margin-top: 1px; }
+.ai-session-state__copy { min-width: 0; flex: 1; color: var(--color-text, #34312c); }
+.ai-session-state__copy strong { display: block; font-size: 13px; font-weight: 600; }
+.ai-session-state__copy p { margin: 4px 0 0; color: var(--color-text-secondary, #776e62); font-size: 12px; overflow-wrap: anywhere; }
+.ai-session-state__copy small { display: block; margin-top: 4px; color: var(--color-text-muted, #89837b); font-size: 11px; }
+.ai-session-state--error button { flex: 0 0 auto; align-self: center; border: 1px solid var(--color-border, #e7e3dc); border-radius: 7px; padding: 6px 10px; background: var(--color-surface, #fff); color: var(--color-text, #34312c); font: inherit; font-size: 12px; cursor: pointer; }
+.ai-session-state--error button:focus-visible { outline: 2px solid var(--color-primary, #bb664b); outline-offset: 2px; }
+@keyframes ai-session-restore-spin { to { transform: rotate(360deg); } }
 
 .ai-main--empty { overflow: hidden; }
 .ai-main--empty .ai-message-area { flex: 1 1 auto; min-height: 0; margin-top: 0; }
@@ -2961,6 +3130,7 @@ function displayThinkingParas(thinking: string): string[] {
 
 @media (prefers-reduced-motion: reduce) {
   .msg { animation: none; transition: none; }
+  .ai-session-state__spinner { animation: none; }
   .send-btn__spinner { animation: none; }
   .composer-menu { animation: none; }
   .ai-composer__box,
