@@ -834,8 +834,16 @@ function onSenderSubmit() {
   const text = composerInputRef.value?.getModelValue().text || ''
   if ((!text.trim() && !readyFileIds().length && !pendingTaskRef.value && !pendingResourceUri.value) || composerBusy.value || attachmentsBusy.value) return
   closeComposerMenu()
-  void sendMessage(text)
-  if(!(taskCompanionEnabled&&interactionMode.value==='agent'&&(unifiedConversationEnabled||!selectedExpert.value))){
+  const unifiedAgentSubmission = taskCompanionEnabled && interactionMode.value === 'agent'
+    && (unifiedConversationEnabled || !selectedExpert.value)
+  void sendMessage(text).then(accepted => {
+    if (!accepted || !unifiedAgentSubmission) return
+    const sender = composerInputRef.value
+    if (sender?.getText() !== text) return
+    sender.clear()
+    if (inputMessage.value === text) inputMessage.value = ''
+  })
+  if (!unifiedAgentSubmission) {
     composerInputRef.value?.clear()
     inputMessage.value = ''
   }
@@ -1012,11 +1020,11 @@ function startTaskPolls(msgId: string, tools: AIToolCall[] | undefined, runId: s
 async function sendMessage(
   preset?: string,
   explicitHandoff?: { handoffId: string; action: 'start' | 'answer' },
-) {
-  if (composerReadOnly.value) return
+): Promise<boolean> {
+  if (composerReadOnly.value) return false
   if (composerIsComposing()) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再发送。'
-    return
+    return false
   }
   const userMsg = (preset ?? inputMessage.value).trim()
   const fileIds = readyFileIds()
@@ -1027,10 +1035,10 @@ async function sendMessage(
       ? { handoffId: latestActionPlanHandoff.value.handoff_id, action: 'answer' as const }
       : undefined
   )
-  if ((!userMsg && !fileIds.length && !taskRef && !resourceUri) || (loading.value && !canSendAgentFollowup.value&&!unifiedConversationEnabled) || attachmentsBusy.value) return
+  if ((!userMsg && !fileIds.length && !taskRef && !resourceUri) || (loading.value && !canSendAgentFollowup.value&&!unifiedConversationEnabled) || attachmentsBusy.value) return false
   if((taskRef||resourceUri)&&pendingRouteRefSession.value&&agentChat.activeSessionId!==pendingRouteRefSession.value){
     sessionStartError.value='这份待发送引用仍属于原会话；请切回该会话提交，或重新从资料页发起引用。'
-    return
+    return false
   }
 
   if(taskCompanionEnabled&&interactionMode.value==='agent'&&(unifiedConversationEnabled||!selectedExpert.value)&&!actionHandoff){
@@ -1038,7 +1046,7 @@ async function sendMessage(
       sessionStartError.value=''
       if(unifiedConversationEnabled&&task.busy&&(taskRef||resourceUri)){
         sessionStartError.value='当前任务仍在执行，资料引用无法随待处理消息一起发送；已保留本次输入，请在任务完成后重试。'
-        return
+        return false
       }
       task.error=''
       if(taskRef||resourceUri)await task.handoff([taskRef?{task_id:taskRef.task_id}:{uri:resourceUri}])
@@ -1052,8 +1060,8 @@ async function sendMessage(
       }
       sessionStartError.value=task.error
       scrollToBottom()
-    }catch(error){sessionStartError.value=error instanceof Error?error.message:'任务暂不可用'}
-    return
+      return requestAccepted
+    }catch(error){sessionStartError.value=error instanceof Error?error.message:'任务暂不可用';return false}
   }
 
   if (!preset) inputMessage.value = ''
@@ -1084,7 +1092,7 @@ async function sendMessage(
     console.warn('[ai] ensure session failed', e)
     if (userMsg && !inputMessage.value.trim()) inputMessage.value = userMsg
     sessionStartError.value = e instanceof Error ? e.message : '暂时无法开始对话，请重试。'
-    return
+    return false
   }
   sessionStartError.value = ''
 
@@ -1130,7 +1138,7 @@ async function sendMessage(
             if (userMsg && !inputMessage.value.trim()) inputMessage.value = userMsg
           }
           if(requestIsCurrent())loading.value = false
-          return
+          return false
         }
       }
       startProcessingWait()
@@ -1142,7 +1150,7 @@ async function sendMessage(
         voiceTurnId: voiceTurn,
         contentParts,
       })
-      if(submittedOwnerId!==resolveStudentId())return
+      if(submittedOwnerId!==resolveStudentId())return false
       if(requestIsCurrent()){lastVoiceTurnId.value = null;voiceBoundText.value = ''}
       if (taskRef || resourceUri) {
         if(requestIsCurrent())pendingTaskRef.value = null
@@ -1172,7 +1180,7 @@ async function sendMessage(
         sessionTitle: result.sessionTitle,
         sessionSummary: result.sessionSummary,
       })
-      if(!aiMsg)return
+      if(!aiMsg)return false
 
       // 后端返回 session_title 时更新侧边栏标题
       if (result.sessionTitle && submittedSessionId) {
@@ -1191,7 +1199,7 @@ async function sendMessage(
       const { duration, prose } = await simulateThinking(result.thinking)
       const tools = (result.toolCalls || []).map(t => ({ ...t, status: 'done' as const }))
 
-      if(submittedOwnerId!==resolveStudentId())return
+      if(submittedOwnerId!==resolveStudentId())return false
       const aiMsg = addToSubmittedSession({
         role: 'assistant',
         content: result.content,
@@ -1202,7 +1210,7 @@ async function sendMessage(
         toolCalls: tools,
         artifacts: result.artifacts,
       })
-      if(!aiMsg)return
+      if(!aiMsg)return false
 
       await simulateStreaming(aiMsg.id, result.content)
       const target = agentChat.conversations.find(row=>row.sessionId===submittedSessionId)?.messages.find(m => m.id === aiMsg.id)
@@ -1211,12 +1219,13 @@ async function sendMessage(
 
     if(requestIsCurrent())selectedExpert.value = null
     void agentChat.refreshSessionList()
+    return true
   } catch (e) {
     if (submittedSessionId && submittedOwnerId===resolveStudentId() && agentChat.activeSessionId === submittedSessionId) {
       restoreTakenAttachments(submittedAttachments)
       if (userMsg && !inputMessage.value.trim()) inputMessage.value = userMsg
     }
-    if(submittedOwnerId!==resolveStudentId())return
+    if(submittedOwnerId!==resolveStudentId())return false
     if(requestIsCurrent()){stopProcessingWait();isThinking.value = false}
     const friendly = toFriendlyApiError(e)
     if(submittedSessionId&&agentChat.conversations.some(row=>row.sessionId===submittedSessionId)){
@@ -1229,6 +1238,7 @@ async function sendMessage(
         status: 'done',
       })
     }
+    return false
   } finally {
     if(requestIsCurrent()){loading.value = false;scrollToBottom()}
   }
@@ -1737,10 +1747,21 @@ function displayThinkingParas(thinking: string): string[] {
           </template>
       </div>
 
-      <PromptBar class="ai-composer" label="对话输入" @keydown.capture="onComposerKeydown" @keydown.esc="closeComposerMenu">
+      <PromptBar
+        class="ai-composer"
+        label="对话输入"
+        :busy="composerBusy || sessionRestorePending"
+        :disabled="composerReadOnly"
+        :tall="isEmptyChat"
+        @keydown.capture="onComposerKeydown"
+        @keydown.esc="closeComposerMenu"
+      >
+        <template #queue>
         <ConversationQueue v-if="unifiedConversationEnabled" class="ai-composer__queue" :items="task.context?.inbox||[]" :paused="task.context?.queue_paused"
             :busy="task.inboxBusy" :error="task.inboxError" @edit="(id,text)=>task.mutateInbox('edit',id,text)"
             @remove="id=>task.mutateInbox('remove',id)" @resume="task.mutateInbox('continue')" @refresh="task.refreshInbox" />
+        </template>
+        <template #context>
         <div class="ai-composer__context">
           <button v-if="!unifiedConversationEnabled" type="button" class="composer-mode"
             :aria-expanded="composerMenuOpen && composerMenuSection === 'mode'" aria-haspopup="menu"
@@ -1753,12 +1774,16 @@ function displayThinkingParas(thinking: string): string[] {
           <span class="ai-composer__mode-hint">{{ unifiedConversationEnabled?(task.planMode?'先审阅计划，再执行':'主对话 · 按需使用能力'):currentMode?.tip }}</span>
           <span v-if="unifiedConversationEnabled&&task.conversationConnection==='reconnecting'" class="ai-composer__mode-hint" role="status">实时连接暂时中断，正在从已确认位置续读。</span>
         </div>
+        </template>
+        <template #above>
         <div v-if="selectedExpert" class="selected-expert">
           <Icon :icon="selectedExpert.icon" :width="15" />
           <span>{{ selectedExpert.name }}</span>
           <small>{{unifiedConversationEnabled?'仅约束本轮可用能力，不修改原话':'已写入任务说明，可继续编辑'}}</small>
           <button type="button" aria-label="移除专家视角标记" title="移除标记并返回自动处理；已编辑的文字会保留" @click="removeSelectedExpert"><Icon icon="lucide:x" :width="14" /></button>
         </div>
+        </template>
+        <template #attachments>
         <Attachments
           v-if="attachmentCards.length"
           class="ai-attachments"
@@ -1781,7 +1806,9 @@ function displayThinkingParas(thinking: string): string[] {
             </div>
           </template>
         </Attachments>
+        </template>
 
+        <template #mentions>
         <div v-if="mentionOpen" class="composer-mention-menu" role="listbox" aria-label="可指定的能力和资料">
           <p class="composer-mention-menu__heading">指定本轮能力或已关联资料</p>
           <button
@@ -1800,7 +1827,8 @@ function displayThinkingParas(thinking: string): string[] {
           </button>
           <p v-if="!composerMentionOptions.length" class="composer-mention-menu__empty">目前没有匹配的可用能力或已关联资料。</p>
         </div>
-        <div class="ai-composer__box" :class="{ 'is-disabled': composerReadOnly }" :aria-busy="composerBusy || sessionRestorePending">
+        </template>
+        <template #status>
           <p v-if="sessionRestorePending" class="ai-task-reference" role="status">{{ sessionTransitionLabel }}</p>
           <p v-if="sessionStartError" class="ai-task-reference" role="alert">{{ sessionStartError }}</p>
           <p v-if="routeReferenceSessionMismatch" class="ai-task-reference" role="status">这份待发送引用仍属于原会话；请切回该会话提交，或重新从资料页发起引用。</p>
@@ -1808,6 +1836,8 @@ function displayThinkingParas(thinking: string): string[] {
           <p v-if="taskRefError" class="ai-task-reference">任务引用不可用：{{ taskRefError }}</p>
           <p v-if="pendingResourceUri && !routeReferenceSessionMismatch" class="ai-task-reference">已关联：{{ pendingResourceLabel }}。发送后会核对这份资料的当前版本。</p>
           <p v-if="resourceRefError" class="ai-task-reference">业务资料引用不可用：{{ resourceRefError }}</p>
+        </template>
+        <template #input>
           <XSender
             ref="composerInputRef"
             class="ai-composer__sender"
@@ -1865,11 +1895,14 @@ function displayThinkingParas(thinking: string): string[] {
               </div>
             </template>
           </XSender>
-        </div>
+        </template>
+        <template #hint>
         <div class="ai-composer__hint">
           <span v-if="composerBusy" role="status">{{ composerReadOnly ? '正在发送，请稍候' : '正在处理，可以先写下一条消息' }}</span>
           <span v-else>Enter 发送 · Shift + Enter 换行</span>
         </div>
+        </template>
+        <template #menus>
         <button v-if="composerMenuOpen" type="button" class="composer-menu-backdrop" aria-label="关闭添加菜单" @click="closeComposerMenu" />
         <div v-if="composerMenuOpen" class="composer-menu" :class="{ 'composer-menu--wide': composerMenuSection === 'experts', 'composer-menu--mode': composerMenuSection === 'mode' }">
           <template v-if="composerMenuSection === 'main'">
@@ -1891,6 +1924,7 @@ function displayThinkingParas(thinking: string): string[] {
             <button v-if="!unifiedConversationEnabled" type="button" class="composer-menu__all" @click="openExpertDirectory"><Icon icon="lucide:arrow-up-right" :width="15" />浏览全部专家</button>
           </template>
         </div>
+        </template>
       </PromptBar>
       </template>
       </div>
@@ -1940,16 +1974,6 @@ function displayThinkingParas(thinking: string): string[] {
 .ai-shell--with-artifact {
   flex-direction: row;
   align-items: stretch;
-}
-
-.ai-rail {
-  width: 248px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--color-border);
-  background: var(--chat-rail-bg);
-  min-height: 0;
 }
 
 .ai-rail__brand { display: flex; align-items: center; gap: 9px; width: 100%; padding: 17px 15px 11px; border: 0; background: transparent; color: var(--color-text); text-align: left; cursor: pointer; }
@@ -2275,8 +2299,6 @@ function displayThinkingParas(thinking: string): string[] {
 .ai-main--empty .ai-message-area { flex: 1 1 auto; min-height: 0; margin-top: 0; }
 .ai-main--empty .ai-messages { position: absolute; inset: 52px 0 0; display: block; min-height: 0; overflow-y: auto; width: 100%; padding: 0; box-sizing: border-box; }
 .ai-main--empty .ai-composer { position: absolute; z-index: 2; top: calc(50% + 106px); left: 0; right: 0; width: 100%; margin: 0; padding: 12px 20px 16px; background: transparent; box-sizing: border-box; transform: translateY(-50%); }
-.ai-main--empty .ai-composer__box { max-width: 720px; }
-.ai-main--empty .ai-composer__input { min-height: 94px; }
 
 .welcome {
   position: absolute;
@@ -2866,62 +2888,15 @@ function displayThinkingParas(thinking: string): string[] {
 .composer-menu__results p { padding: 12px; color: var(--color-text-muted); font-size: 11px; }
 .composer-menu .composer-menu__all { margin-top: 5px; border-top: 1px solid var(--color-border); border-radius: 0; color: var(--color-primary); }
 
-.ai-composer__box {
-  max-width: 720px;
-  margin: 0 auto;
-  border: 1px solid color-mix(in srgb, var(--color-border) 88%, #8f877c 12%);
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--color-surface) 97%, #fff 3%);
-  box-shadow: 0 2px 10px rgb(43 36 29 / 5%), 0 1px 2px rgb(43 36 29 / 4%);
-  transition: border-color 160ms ease, box-shadow 160ms ease;
-}
-
-.ai-composer__box :deep(.elx-x-sender),
-.ai-composer__box :deep(.elx-x-sender:focus-within) { border: 0; border-radius: inherit; box-shadow: none; }
-.ai-composer__box :deep(.elx-x-sender::after) { border: 0; }
-.ai-composer__sender { --el-border-radius-base: var(--radius-md); }
-.ai-composer__sender :deep(.elx-x-sender__content) { padding: 6px 10px 8px; }
-.ai-composer__sender :deep(.elx-x-sender__chat-room) { min-height: 72px; }
-.ai-composer__sender :deep(.chat-rich-text) { max-height: 140px; min-height: 72px; padding: 10px 8px; font-size: 15px; line-height: 1.55; }
-.ai-composer__sender :deep(.chat-placeholder-wrap) { padding: 10px 8px; font-weight: 400; }
-.ai-composer__sender :deep(.elx-x-sender__updown-action-list) { min-height: 42px; align-items: center; }
-.ai-composer__sender :deep(.elx-x-sender__prefix) { padding-left: 0; }
-.ai-composer__sender :deep(.elx-x-sender__action-list) { height: auto; }
 .ai-attachments { max-width: 720px; margin: 0 auto 7px; }
 .ai-thinking { margin: 0; --elx-thinking-trigger-bg: var(--color-surface); --elx-thinking-trigger-bg-hover: var(--chat-rail-bg); --elx-thinking-trigger-border-color: var(--color-border); }
 .ai-thinking :deep(.elx-thinking__trigger) { width: auto; padding: 7px 10px; }
 .ai-thinking :deep(.elx-thinking__content) { color: var(--color-text-muted); }
 
-.ai-composer__box:focus-within {
-  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
-  box-shadow: 0 3px 12px rgb(43 36 29 / 6%), 0 0 0 2px color-mix(in srgb, var(--color-primary) 4%, transparent);
-}
-
 @keyframes composer-menu-in {
   from { opacity: 0; transform: translateY(5px) scale(.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-
-.ai-composer__box.is-disabled { opacity: 0.85; }
-
-.ai-composer__input {
-  display: block;
-  width: 100%;
-  min-height: 52px;
-  max-height: 140px;
-  resize: none;
-  border: none;
-  outline: none;
-  background: transparent;
-  padding: 16px 18px 4px;
-  font: inherit;
-  font-size: 15px;
-  line-height: 1.55;
-  color: var(--color-text);
-  box-sizing: border-box;
-}
-
-.ai-composer__input::placeholder { color: var(--color-text-subtle); }
 
 .ai-composer__bar {
   display: flex;
@@ -3087,7 +3062,7 @@ function displayThinkingParas(thinking: string): string[] {
 .send-btn__spinner { animation: ai-file-transfer 1s linear infinite; }
 
 @media (max-width: 760px) {
-  .ai-rail {
+  .workbench-sidebar {
     position: absolute;
     z-index: 3;
     inset: 0 auto 0 0;
@@ -3120,7 +3095,6 @@ function displayThinkingParas(thinking: string): string[] {
     gap: 10px;
   }
   .ai-main--empty .ai-messages { padding-top: 18px; }
-  .ai-main--empty .ai-composer__input { min-height: 85px; }
   .welcome__shortcuts { margin-top: 18px; }
   .composer-menu, .composer-mention-menu { left: 12px; bottom: 78px; }
   .composer-menu--mode { left: 12px; right: auto; bottom: calc(100% - 8px); }
@@ -3133,7 +3107,6 @@ function displayThinkingParas(thinking: string): string[] {
   .ai-session-state__spinner { animation: none; }
   .send-btn__spinner { animation: none; }
   .composer-menu { animation: none; }
-  .ai-composer__box,
   .icon-btn,
   .send-btn { transition: none; }
 }

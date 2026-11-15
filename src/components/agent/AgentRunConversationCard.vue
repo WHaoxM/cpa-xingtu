@@ -51,6 +51,7 @@ const studentStatus = computed(() => {
   const status = authoritativeStatus.value
   const message = isAgentRunActive(status) ? latestAgentRunMessage(props.events) : ''
   if (message) return message
+  if (status === 'planning') return '正在处理'
   if (status) return statusLabel(status)
   return props.syncState === 'loading' || props.syncState === 'syncing' ? '正在读取任务状态' : '任务状态待核实'
 })
@@ -117,7 +118,7 @@ watch(() => props.run?.status || props.fallbackStatus, () => {
       v-if="runId"
       :events="events"
       :sync-state="syncState"
-      :auto-expand="isAgentRunActive(authoritativeStatus) || needsAgentRunAttention(authoritativeStatus)"
+      :auto-expand="needsAgentRunAttention(authoritativeStatus) || ['failed', 'partial', 'paused'].includes(authoritativeStatus)"
     />
   </template>
   <details

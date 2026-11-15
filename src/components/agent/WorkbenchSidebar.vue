@@ -81,7 +81,7 @@ function startNewChat(): void {
 
 <template>
   <aside
-    class="workbench-sidebar ai-rail"
+    class="workbench-sidebar"
     :class="{ 'workbench-sidebar--collapsed': collapsed }"
     :data-sidebar-collapsed="collapsed"
     aria-label="工作台导航"

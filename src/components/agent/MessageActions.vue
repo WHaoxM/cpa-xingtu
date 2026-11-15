@@ -107,28 +107,39 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="hasText" class="message-actions" role="group" aria-label="回复操作">
-    <button
-      type="button"
-      class="message-actions__button"
-      :class="{ 'message-actions__button--success': copied, 'message-actions__button--error': copyFailed }"
-      :aria-label="copied ? '已复制回复' : copyFailed ? '复制未成功' : '复制回复'"
-      :title="copied ? '已复制' : copyFailed ? '复制未成功' : '复制回复'"
-      @click="copyReply"
-    >
-      <Icon :icon="copyFailed ? 'lucide:circle-alert' : copied ? 'lucide:check' : 'lucide:copy'" :width="15" />
-    </button>
-    <button
-      type="button"
-      class="message-actions__button"
-      :class="{ 'message-actions__button--active': speaking }"
-      :aria-label="speechAvailable ? (speaking ? '停止朗读' : '朗读回复') : '当前浏览器不支持朗读'"
-      :aria-pressed="speaking"
-      :title="speechAvailable ? (speaking ? '停止朗读' : '朗读回复') : '当前浏览器不支持朗读'"
-      :disabled="!speechAvailable"
-      @click="toggleSpeech"
-    >
-      <Icon :icon="speaking ? 'lucide:volume-2' : 'lucide:volume-1'" :width="15" />
-    </button>
+    <span class="message-actions__item" :class="{ 'message-actions__item--success': copied, 'message-actions__item--error': copyFailed }">
+      <button
+        type="button"
+        class="message-actions__button"
+        :class="{ 'message-actions__button--success': copied, 'message-actions__button--error': copyFailed }"
+        :aria-label="copied ? '已复制回复' : copyFailed ? '复制未成功' : '复制回复'"
+        :title="copied ? '已复制' : copyFailed ? '复制未成功' : '复制回复'"
+        @click="copyReply"
+      >
+        <Transition name="message-actions-icon" mode="out-in">
+          <Icon :key="copyFailed ? 'error' : copied ? 'copied' : 'copy'" :icon="copyFailed ? 'lucide:circle-alert' : copied ? 'lucide:check' : 'lucide:copy'" :width="15" />
+        </Transition>
+      </button>
+      <span class="message-actions__tooltip" aria-hidden="true">{{ copied ? '已复制' : copyFailed ? '复制未成功' : '复制回复' }}</span>
+    </span>
+    <span class="message-actions__item" :class="{ 'message-actions__item--active': speaking, 'message-actions__item--disabled': !speechAvailable }">
+      <button
+        type="button"
+        class="message-actions__button"
+        :class="{ 'message-actions__button--active': speaking }"
+        :aria-label="speechAvailable ? (speaking ? '停止朗读' : '朗读回复') : '当前浏览器不支持朗读'"
+        :aria-pressed="speaking"
+        :title="speechAvailable ? (speaking ? '停止朗读' : '朗读回复') : '当前浏览器不支持朗读'"
+        :disabled="!speechAvailable"
+        @click="toggleSpeech"
+      >
+        <Transition name="message-actions-icon" mode="out-in">
+          <span v-if="speaking" key="speaking" class="message-actions__equalizer" aria-hidden="true"><i /><i /><i /></span>
+          <Icon v-else key="idle" icon="lucide:volume-1" :width="15" />
+        </Transition>
+      </button>
+      <span class="message-actions__tooltip" aria-hidden="true">{{ speechAvailable ? (speaking ? '停止朗读' : '朗读回复') : '当前浏览器不支持朗读' }}</span>
+    </span>
     <span class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ announcement }}</span>
   </div>
 </template>
@@ -143,6 +154,7 @@ onBeforeUnmount(() => {
   margin-top: 8px;
   color: var(--color-text-muted, #89837b);
 }
+.message-actions__item { position: relative; display: grid; place-items: center; }
 .message-actions__button {
   display: grid;
   place-items: center;
@@ -167,6 +179,39 @@ onBeforeUnmount(() => {
 .message-actions__button--success { color: var(--color-success, #4e8062); }
 .message-actions__button--error { color: var(--color-danger, #ad4f43); }
 .message-actions__button--active { color: var(--color-primary, #bb664b); background: color-mix(in srgb, var(--color-primary, #bb664b) 9%, transparent); }
+.message-actions__tooltip {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  max-width: min(220px, 70vw);
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-border, #ded8ce) 80%, transparent);
+  border-radius: 7px;
+  background: var(--color-text, #34312c);
+  color: var(--color-surface, #fffdf8);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 3px) scale(.98);
+  transition: opacity 120ms ease, transform 150ms cubic-bezier(.22, 1, .36, 1);
+}
+.message-actions__item:hover .message-actions__tooltip,
+.message-actions__item:focus-within .message-actions__tooltip { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.message-actions__item--error .message-actions__tooltip { background: var(--color-danger, #ad4f43); }
+.message-actions__item--disabled .message-actions__button { cursor: not-allowed; }
+.message-actions__equalizer { display: inline-flex; width: 14px; height: 14px; align-items: center; justify-content: center; gap: 2px; }
+.message-actions__equalizer i { width: 2px; height: 5px; border-radius: 2px; background: currentColor; animation: message-actions-eq 780ms ease-in-out infinite; }
+.message-actions__equalizer i:nth-child(2) { height: 10px; animation-delay: 130ms; }
+.message-actions__equalizer i:nth-child(3) { height: 7px; animation-delay: 260ms; }
+.message-actions-icon-enter-active,
+.message-actions-icon-leave-active { transition: opacity 100ms ease, transform 120ms ease; }
+.message-actions-icon-enter-from { opacity: 0; transform: scale(.72); }
+.message-actions-icon-leave-to { opacity: 0; transform: scale(1.12); }
+@keyframes message-actions-eq { 0%, 100% { transform: scaleY(.45); } 50% { transform: scaleY(1); } }
 .sr-only {
   position: absolute;
   width: 1px;
@@ -179,7 +224,11 @@ onBeforeUnmount(() => {
   border: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .message-actions__button { transition: none; }
+  .message-actions__button,
+  .message-actions__tooltip,
+  .message-actions-icon-enter-active,
+  .message-actions-icon-leave-active { transition: none; }
   .message-actions__button:active:not(:disabled) { transform: none; }
+  .message-actions__equalizer i { animation: none; transform: none; }
 }
 </style>

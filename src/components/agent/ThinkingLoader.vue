@@ -41,7 +41,7 @@ const phaseIndex = computed(() => {
   }
   return Math.min(localPhase.value, Math.max(0, phases.value.length - 1))
 })
-const isDone = computed(() => props.done ?? props.status === 'complete')
+const isDone = computed(() => props.done === true || props.status === 'complete')
 const startedAtMs = computed(() => {
   if (typeof props.startedAt === 'number' && Number.isFinite(props.startedAt)) return props.startedAt
   if (typeof props.startedAt === 'string') {
@@ -77,6 +77,9 @@ const root = ref<HTMLElement | null>(null)
 const textBox = ref<HTMLElement | null>(null)
 const currentLabel = ref<HTMLElement | null>(null)
 const measuredWidth = ref<number | null>(null)
+const outgoingLabel = ref('')
+const labelRevision = ref(0)
+let labelTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let resizeObserver: ResizeObserver | null = null
 
 function measureLabel(): void {
@@ -85,10 +88,18 @@ function measureLabel(): void {
   measuredWidth.value = text.scrollWidth + 1
 }
 
-watch(effectiveLabel, async () => {
-  await Promise.resolve()
+watch(effectiveLabel, (label, previous) => {
+  if (label !== previous) {
+    outgoingLabel.value = previous
+    labelRevision.value += 1
+    if (labelTransitionTimer) clearTimeout(labelTransitionTimer)
+    labelTransitionTimer = setTimeout(() => {
+      outgoingLabel.value = ''
+      labelTransitionTimer = null
+    }, 420)
+  }
   requestAnimationFrame(measureLabel)
-})
+}, { flush: 'post' })
 
 watch(() => [props.status, startedAtMs.value, props.durationMs] as const, ([status, startedAt, duration]) => {
   if (clock.value) clearInterval(clock.value)
@@ -126,6 +137,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (clock.value) clearInterval(clock.value)
   if (phaseTimer.value) clearInterval(phaseTimer.value)
+  if (labelTransitionTimer) clearTimeout(labelTransitionTimer)
   resizeObserver?.disconnect()
 })
 </script>
@@ -149,7 +161,15 @@ onBeforeUnmount(() => {
       <Icon v-else :icon="'lucide:loader-circle'" :width="16" :height="16" />
     </span>
     <span ref="textBox" class="thinking-loader__text" :style="measuredWidth == null ? undefined : { width: `${measuredWidth}px` }">
-      <span ref="currentLabel" class="thinking-loader__label" :title="effectiveLabel" dir="auto">{{ effectiveLabel }}</span>
+      <span v-if="outgoingLabel" class="thinking-loader__label thinking-loader__label--outgoing" aria-hidden="true" dir="auto">{{ outgoingLabel }}</span>
+      <span
+        :key="labelRevision"
+        ref="currentLabel"
+        class="thinking-loader__label"
+        :class="{ 'thinking-loader__label--entering': !!outgoingLabel }"
+        :title="effectiveLabel"
+        dir="auto"
+      >{{ effectiveLabel }}</span>
     </span>
     <span v-if="timerLabel" class="thinking-loader__timer" aria-label="处理耗时">{{ timerLabel }}</span>
   </span>
@@ -196,12 +216,18 @@ onBeforeUnmount(() => {
 .thinking-loader__text { position: relative; display: block; min-width: 0; height: 20px; overflow: hidden; transition: width 460ms cubic-bezier(.22, 1, .36, 1); }
 .thinking-loader--sm .thinking-loader__text { height: 16px; }
 .thinking-loader__label { position: absolute; inset: 0 auto auto 0; display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thinking-loader__label--entering { animation: thinking-loader-label-in 360ms cubic-bezier(.22, 1, .36, 1) both; }
+.thinking-loader__label--outgoing { animation: thinking-loader-label-out 300ms cubic-bezier(.22, 1, .36, 1) both; }
 .thinking-loader--working:not([data-done]) .thinking-loader__label { background: linear-gradient(90deg, currentColor 35%, var(--loader-ink) 50%, currentColor 65%); background-size: 300% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: thinking-loader-shine 1.6s linear infinite; }
+.thinking-loader--working:not([data-done]) .thinking-loader__label--entering { animation: thinking-loader-label-in 360ms cubic-bezier(.22, 1, .36, 1) both, thinking-loader-shine 1.6s linear infinite; }
+.thinking-loader--working:not([data-done]) .thinking-loader__label--outgoing { animation: thinking-loader-label-out 300ms cubic-bezier(.22, 1, .36, 1) both; }
 .thinking-loader__timer { flex: none; color: var(--color-text-muted, rgba(0, 0, 0, .42)); font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @keyframes thinking-loader-spin { to { transform: rotate(360deg); } }
 @keyframes thinking-loader-ray { 0% { opacity: 1; } 100% { opacity: .2; } }
 @keyframes thinking-loader-draw { to { stroke-dashoffset: 0; } }
 @keyframes thinking-loader-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes thinking-loader-label-in { from { opacity: 0; filter: blur(4px); transform: translateY(8px); } to { opacity: 1; filter: blur(0); transform: translateY(0); } }
+@keyframes thinking-loader-label-out { to { opacity: 0; filter: blur(4px); transform: translateY(-8px); } }
 @media (prefers-reduced-motion: reduce) {
   .thinking-loader *, .thinking-loader *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   .thinking-loader__spinner line { opacity: .6; }
