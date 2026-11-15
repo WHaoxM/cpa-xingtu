@@ -234,7 +234,11 @@ onBeforeUnmount(() => {
           <div class="page-turn-perspective">
             <router-view v-slot="{ Component }">
               <Transition name="page-fade" mode="out-in">
-                <component :is="Component" :key="route.name === 'student-my-reports' ? route.path : route.fullPath" />
+                <!-- AIAssistant owns session query transitions; re-bootstrap must not remount it. -->
+                <component
+                  :is="Component"
+                  :key="route.name === 'student-my-reports' || route.name === 'student-ai-assistant' ? route.path : route.fullPath"
+                />
               </Transition>
             </router-view>
           </div>

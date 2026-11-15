@@ -33,6 +33,8 @@ export type AgentConversation = {
   messages: AIMessage[]
   /** Loaded from backend history at least once */
   hydrated: boolean
+  /** Temporary route target; hidden until the backend confirms it exists. */
+  provisional?: boolean
 }
 
 function nowStamp(): string {
@@ -43,6 +45,17 @@ function titleFromText(text: string, fallback = '新对话'): string {
   const t = (text || '').trim().replace(/\s+/g, ' ')
   if (!t) return fallback
   return t.length > 28 ? `${t.slice(0, 28)}…` : t
+}
+
+function isPlaceholderTitle(title?: string): boolean {
+  const normalized = (title || '').trim()
+  return !normalized || normalized === '新对话' || normalized === '对话'
+    || /^对话\s+session_[a-z\d_-]+$/iu.test(normalized)
+}
+
+function titleFromMessages(messages: AIMessage[]): string | undefined {
+  const firstUser = messages.find(message => message.role === 'user' && message.content.trim())
+  return firstUser ? titleFromText(firstUser.content) : undefined
 }
 
 function normalizeHistoryParts(row: AgentHistoryMessage): MessagePart[] | undefined {
@@ -138,6 +151,7 @@ export const useAgentChatStore = defineStore(
 
     const sidebarItems = computed(() =>
       [...conversations.value]
+        .filter(c => !c.provisional)
         .filter(c => c.status !== 'archived' || c.messages.some(m => m.role === 'user'))
         .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
     )
@@ -157,7 +171,16 @@ export const useAgentChatStore = defineStore(
       const sid = item.session_id
       if (!sid) return
       const existing = conversations.value.find(c => c.sessionId === sid)
-      const title = item.title || existing?.title || '新对话'
+      const serverTitle = item.title?.trim()
+      const localTitle = !isPlaceholderTitle(existing?.title)
+        ? existing?.title
+        : titleFromMessages(existing?.messages.length ? existing.messages : messages)
+      // Unified run messages are exposed by canonical history but may not yet
+      // be represented in the session-list title projection. A generic list
+      // title must not erase a more specific title already derived from history.
+      const title = !isPlaceholderTitle(serverTitle)
+        ? serverTitle!
+        : localTitle || serverTitle || '新对话'
       const next: AgentConversation = {
         sessionId: sid,
         title,
@@ -173,6 +196,7 @@ export const useAgentChatStore = defineStore(
           status: next.status,
           messages: messages.length ? messages : existing.messages,
           hydrated: next.hydrated,
+          provisional: false,
         })
       } else {
         conversations.value.unshift(next)
@@ -193,10 +217,9 @@ export const useAgentChatStore = defineStore(
         if (!isOwnerScopeCurrent(ownerId, generation) || requestSequence !== sessionListRequestSequence) return false
         const serverIds = new Set(rows.map(row => row.session_id).filter(Boolean))
         conversations.value = conversations.value.filter(c => serverIds.has(c.sessionId))
-        if (activeSessionId.value && !serverIds.has(activeSessionId.value)) {
-          activeSessionId.value = null
-          clearAgentSessionId()
-        }
+        // Keep the selected identity until its history is checked. It may be
+        // a valid older conversation outside this bounded list, or a broken
+        // deep link; bootstrap must not silently substitute another session.
         for (const row of rows) {
           if (!row.session_id) continue
           upsertMeta(row)
@@ -258,10 +281,11 @@ export const useAgentChatStore = defineStore(
         }
         current.messages = merged
         current.hydrated = true
-        if (!current.title || current.title === '新对话') {
-          const firstUser = current.messages.find(m => m.role === 'user')
-          if (firstUser) current.title = titleFromText(firstUser.content)
+        if (isPlaceholderTitle(current.title)) {
+          const title = titleFromMessages(current.messages)
+          if (title) current.title = title
         }
+        current.provisional = false
       } catch (e) {
         if (!isOwnerScopeCurrent(ownerId, generation) || historyRequestSequences.get(requestKey) !== requestSequence) return
         console.warn('[agentChat] hydrate failed', e)
@@ -273,10 +297,8 @@ export const useAgentChatStore = defineStore(
       if (!sessionId) return
       const ownerId = alignOwnerScope()
       const generation = ownerGeneration
-      if (sessionId === activeSessionId.value) {
-        if (getApiMode() === 'http') await hydrateSession(sessionId)
-        return
-      }
+      const existing = conversations.value.find(c => c.sessionId === sessionId)
+      if (sessionId === activeSessionId.value && (getApiMode() !== 'http' || existing?.hydrated)) return
       if(switching.value)return
       const sequence = ++switchSequence
       const isCurrentSwitch = () => sequence === switchSequence && isOwnerScopeCurrent(ownerId, generation)
@@ -285,11 +307,27 @@ export const useAgentChatStore = defineStore(
         historyError.value = ''
         setAgentSessionId(sessionId)
         activeSessionId.value = sessionId
-        if (!conversations.value.some(c => c.sessionId === sessionId)) {
-          upsertMeta({ session_id: sessionId, title: '对话', status: 'active' })
+        if (!existing) {
+          conversations.value.unshift({
+            sessionId,
+            title: '新对话',
+            updatedAt: new Date().toISOString(),
+            status: 'active',
+            messages: [],
+            hydrated: false,
+            provisional: true,
+          })
         }
         await hydrateSession(sessionId)
         if (!isCurrentSwitch()) return
+        const current = conversations.value.find(c => c.sessionId === sessionId)
+        if (current?.provisional) {
+          if (historyError.value) {
+            conversations.value = conversations.value.filter(c => c.sessionId !== sessionId)
+          } else {
+            current.provisional = false
+          }
+        }
       } finally {
         if (isCurrentSwitch()) switching.value = false
       }
@@ -330,6 +368,7 @@ export const useAgentChatStore = defineStore(
             [],
             true,
           )
+          historyError.value = ''
           activeSessionId.value = sid
 
           // Optional archive: default keep previous thread switchable (Claude/Qoder style)
@@ -357,26 +396,31 @@ export const useAgentChatStore = defineStore(
       if (getApiMode() === 'http' && (!resolveUserId() || sessionListError.value)) {
         throw new Error(sessionListError.value || '登录状态已失效，请重新登录后继续。')
       }
-      const current = activeSessionId.value || getAgentSessionId()
-      const activeSessionAtStart = activeSessionId.value
+      let current = activeSessionId.value || getAgentSessionId()
+      if (getApiMode() === 'http' && historyError.value) throw new Error(historyError.value)
       if (current) {
         const conv = conversations.value.find(c => c.sessionId === current)
-        if (getApiMode() === 'http' && conv && !conv.hydrated) {
-          await hydrateSession(current)
-          if (!isOwnerScopeCurrent(ownerId, generation)
-            || activeSessionId.value !== activeSessionAtStart
-            || (!!activeSessionId.value && activeSessionId.value !== current))
+        if (getApiMode() === 'http' && !conv) {
+          if (activeSessionId.value === current) activeSessionId.value = null
+          clearAgentSessionId()
+          current = ''
+        }
+        if (current && conv) {
+          const activeSessionAtStart = activeSessionId.value
+          if (getApiMode() === 'http' && !conv.hydrated) {
+            await hydrateSession(current)
+            if (!isOwnerScopeCurrent(ownerId, generation)
+              || activeSessionId.value !== activeSessionAtStart
+              || (!!activeSessionId.value && activeSessionId.value !== current))
+              throw new Error('会话已切换，请在当前会话重新提交。')
+            if (!conv.hydrated) throw new Error(historyError.value || '历史对话暂时无法读取，请重试。')
+          }
+          if (!isOwnerScopeCurrent(ownerId, generation) || (activeSessionId.value && activeSessionId.value !== current))
             throw new Error('会话已切换，请在当前会话重新提交。')
-          if (!conv.hydrated) throw new Error(historyError.value || '历史对话暂时无法读取，请重试。')
+          setAgentSessionId(current)
+          activeSessionId.value = current
+          return current
         }
-        if (!isOwnerScopeCurrent(ownerId, generation) || (activeSessionId.value && activeSessionId.value !== current))
-          throw new Error('会话已切换，请在当前会话重新提交。')
-        setAgentSessionId(current)
-        activeSessionId.value = current
-        if (!conversations.value.some(c => c.sessionId === current)) {
-          upsertMeta({ session_id: current, title: '对话', status: 'active' }, [], true)
-        }
-        return current
       }
       const sid = await startNewConversation({ archivePrevious: false })
       if (!isOwnerScopeCurrent(ownerId, generation)) throw new Error('账号已切换，请在当前账号重新提交。')
@@ -402,7 +446,7 @@ export const useAgentChatStore = defineStore(
       if (inputIndex >= 0) conv.messages.splice(inputIndex + 1, 0, row)
       else conv.messages.push(row)
       conv.updatedAt = new Date().toISOString()
-      if (row.role === 'user' && (conv.title === '新对话' || !conv.title)) {
+      if (row.role === 'user' && isPlaceholderTitle(conv.title)) {
         conv.title = titleFromText(row.content)
       }
       return row
@@ -435,7 +479,7 @@ export const useAgentChatStore = defineStore(
       }
     }
 
-    async function bootstrap(): Promise<void> {
+    async function bootstrap(options: { preferredSessionId?: string; createIfEmpty?: boolean } = {}): Promise<void> {
       const ownerId = alignOwnerScope()
       const generation = ownerGeneration
       if (getApiMode() === 'http') {
@@ -444,7 +488,7 @@ export const useAgentChatStore = defineStore(
           bootstrapped.value = false
           return
         }
-        // A component remount (including logout and login again) must read the
+        // A route/page remount (including logout and login again) must read the
         // user's current server sessions and transcript instead of trusting a
         // stale in-memory copy.
         for (const conversation of conversations.value) conversation.hydrated = false
@@ -455,7 +499,10 @@ export const useAgentChatStore = defineStore(
           if (sessionListError.value) bootstrapped.value = false
           return
         }
-        const preferred = conversations.value.find(c => c.sessionId === activeSessionId.value)?.sessionId
+        const requested = options.preferredSessionId?.trim()
+        const preferred = requested
+            || activeSessionId.value
+            || getAgentSessionId()
             // upsertMeta unshifts new rows, so insertion order reverses the
             // server's newest-first list. Restore in the SAME order shown in
             // the sidebar, while preserving an explicitly selected task.
@@ -464,6 +511,7 @@ export const useAgentChatStore = defineStore(
           await switchSession(preferred)
           return
         }
+        if (options.createIfEmpty === false) return
         await startNewConversation()
         return
       }

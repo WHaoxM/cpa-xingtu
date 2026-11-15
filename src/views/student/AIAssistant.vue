@@ -111,6 +111,8 @@ const sessionViewError = computed(() => sessionRestoreError.value || agentChat.s
     && task.sessionId === agentChat.activeSessionId && !task.context ? task.error : '')
   || (taskCompanionEnabled && !!agentChat.activeSessionId && !messages.value.length
     && !!task.activeRunId && task.runControlError ? task.runControlError : ''))
+const sessionCreationBlocked = computed(() => isHttpMode.value
+  && (!resolveStudentId() || !!agentChat.sessionListError))
 watch(()=>task.busy,value=>{if(taskCompanionEnabled)loading.value=value})
 watch(()=>resolveStudentId(),()=>{legacySendSequence++;if(!unifiedConversationEnabled)loading.value=false},{flush:'sync'})
 const sessionStartError = ref('')
@@ -318,15 +320,14 @@ onMounted(async () => {
   document.addEventListener('pointerdown', onSelectionDismissPointerDown)
   window.addEventListener('resize', closeSelectionToolbar)
   try {
-    await agentChat.bootstrap()
+    const requestedSession = typeof route.query.session_id === 'string' ? route.query.session_id : ''
+    await agentChat.bootstrap({
+      preferredSessionId: requestedSession || undefined,
+      createIfEmpty: !requestedSession,
+    })
     if (agentChat.sessionListError) {
       sessionRestoreError.value = agentChat.sessionListError
       return
-    }
-    const requestedSession = typeof route.query.session_id === 'string' ? route.query.session_id : ''
-    if (requestedSession) {
-      sessionTransitionLabel.value = '正在恢复所选对话…'
-      await onSelectConversation(requestedSession, true)
     }
     if (agentChat.historyError) {
       sessionRestoreError.value = agentChat.historyError
@@ -1262,10 +1263,9 @@ async function retrySessionRestore() {
     const requestedSession = typeof route.query.session_id === 'string' ? route.query.session_id : ''
     const targetSession = requestedSession || agentChat.activeSessionId || ''
     if (targetSession) await agentChat.switchSession(targetSession)
-    else await agentChat.bootstrap()
     if (agentChat.sessionListError) throw new Error(agentChat.sessionListError)
     if (agentChat.historyError) throw new Error(agentChat.historyError)
-    if (taskCompanionEnabled) {
+    if (taskCompanionEnabled && targetSession) {
       if (targetSession && task.sessionId === targetSession) await task.restore()
       else await task.ensure()
       if (targetSession && task.sessionId === targetSession && !task.context) {
@@ -1306,7 +1306,7 @@ function canReuseCurrentBlankSession(): boolean {
 }
 
 async function clearChat() {
-  if (sessionRestorePending.value || sessionViewError.value || composerRestoring.value || agentChat.switching) return
+  if (sessionRestorePending.value || sessionCreationBlocked.value || composerRestoring.value || agentChat.switching) return
   if (composerIsComposing()) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再新建会话。'
     return
@@ -1487,7 +1487,7 @@ function displayThinkingParas(thinking: string): string[] {
         :items="conversationItems"
         :active-session-id="agentChat.activeSessionId || ''"
         :session-list-error="agentChat.sessionListError"
-        :busy="(loading && !unifiedConversationEnabled) || composerRestoring || sessionRestorePending || !!sessionViewError"
+        :busy="(loading && !unifiedConversationEnabled) || composerRestoring || sessionRestorePending || sessionCreationBlocked"
         :switching="agentChat.switching"
         :view="workspaceView"
         @home="router.push('/app/dashboard')"
@@ -1495,7 +1495,7 @@ function displayThinkingParas(thinking: string): string[] {
         @select="onConversationChange"
         @delete="item => onConversationMenuCommand('delete', item)"
         @navigate="onSidebarNavigate"
-        @retry="agentChat.bootstrap()"
+        @retry="retrySessionRestore"
       />
 
       <button
@@ -1530,7 +1530,7 @@ function displayThinkingParas(thinking: string): string[] {
         <button
           type="button"
           class="ai-topbar__reset ai-topbar__reset--new"
-          :disabled="loading || composerRestoring || agentChat.switching || sessionRestorePending || !!sessionViewError"
+          :disabled="loading || composerRestoring || agentChat.switching || sessionRestorePending || sessionCreationBlocked"
           @click="clearChat"
         >
           <Icon icon="lucide:plus" :width="14" />
