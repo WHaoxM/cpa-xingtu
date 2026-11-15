@@ -14,7 +14,7 @@ import SelectionActionToolbar from '@/components/agent/SelectionActionToolbar.vu
 import { agentArtifactPanelKey } from '@/composables/agentArtifactPanel'
 import { useRouter, useRoute } from 'vue-router'
 import { Icon } from '@iconify/vue'
-import { Attachments, FilesCard, Bubble, Prompts, Thinking, Welcome, XSender } from 'vue-element-plus-x'
+import { Attachments, FilesCard, Bubble, Prompts, Thinking, Welcome } from 'vue-element-plus-x'
 import { useLearningStore, useAgentChatStore, useUserStore } from '@/stores'
 import { useResumeStore } from '@/stores/resume'
 import { usePageEntrance } from '@/composables/usePageEntrance'
@@ -22,7 +22,6 @@ import { useChatAttachments } from '@/composables/useChatAttachments'
 import { useSpeechInput } from '@/composables/useSpeechInput'
 import { isCareerResourceUri, isPipelineTaskId } from '@/composables/useAgentResourceHandoff'
 import { renderMarkdown } from '@/utils/markdown'
-import { ComposerDraftSynchronizer } from '@/utils/composerDraftSync'
 import { getApiMode } from '@/api/config'
 import { getAgentSessionId } from '@/api/agent'
 import { mountSessionResources } from '@/api/agentMedia'
@@ -89,7 +88,7 @@ const latestActionPlanHandoff = computed(() => {
 const inputMessage = taskCompanionEnabled?toRef(task,'draft'):ref('')
 const messagesContainer = ref<HTMLDivElement>()
 const fileInputRef = ref<HTMLInputElement>()
-const composerInputRef = ref<InstanceType<typeof XSender>>()
+const composerInputRef = ref<InstanceType<typeof PromptBar>>()
 const activeArtifact = ref<ArtifactRef | null>(null)
 const artifactReturnFocus = ref<HTMLElement | null>(null)
 const selectionToolbar = ref<{ text: string; left: number; top: number; sessionId: string } | null>(null)
@@ -426,6 +425,8 @@ const expertSearch = ref('')
 const mentionOpen = ref(false)
 const mentionQuery = ref('')
 const mentionActiveIndex = ref(0)
+const mentionMode = ref<'mention' | 'prompt'>('mention')
+const activeComposerToken = ref<{ kind: 'mention' | 'prompt'; start: number; end: number } | null>(null)
 const capabilityConstraints:Record<string,string>={'career-coach':'career_exploration','resume-editor':'resume_preparation','learning-mentor':'practice_review'}
 const quickExperts = computed(() => workspaceExperts.filter(expert => (!unifiedConversationEnabled||!!capabilityConstraints[expert.id])&&(
   !expertSearch.value.trim() || [expert.name, expert.byline, ...expert.tags]
@@ -470,48 +471,79 @@ function closeMentionMenu(): void {
   mentionOpen.value = false
   mentionQuery.value = ''
   mentionActiveIndex.value = 0
+  activeComposerToken.value = null
+  mentionMode.value = 'mention'
 }
 
 function updateMentionMenu(text: string): void {
-  const at = text.lastIndexOf('@')
-  const previousCharacter = at > 0 ? text[at - 1] ?? '' : ''
-  if (at < 0 || (at > 0 && !/\s/u.test(previousCharacter))) {
+  const caret = composerInputRef.value?.getSelection()?.start ?? text.length
+  const prefix = text.slice(0, caret)
+  const match = /(^|\s)([@/])([^\s@/]*)$/u.exec(prefix)
+  if (!match) {
     closeMentionMenu()
     return
   }
-  const suffix = text.slice(at + 1)
-  if (/\s/u.test(suffix)) {
+
+  const boundary = match[1] ?? ''
+  const sigil = match[2]
+  if (sigil !== '@' && sigil !== '/') {
     closeMentionMenu()
     return
   }
-  mentionQuery.value = suffix.replace(/^"|"$/gu, '')
+  const start = match.index + boundary.length
+  let end = caret
+  while (end < text.length && !/\s/u.test(text[end] ?? '')) end++
+  const kind = sigil === '@' ? 'mention' : 'prompt'
+  activeComposerToken.value = { kind, start, end }
+  mentionMode.value = kind
+  mentionQuery.value = (match[3] ?? '').replace(/^"|"$/gu, '')
   mentionOpen.value = true
   mentionActiveIndex.value = 0
 }
 
-function selectComposerMention(option: ComposerMentionOption): void {
+type ComposerPromptOption = {
+  key: string
+  kind: 'prompt'
+  label: string
+  detail: string
+  promptText: string
+}
+type ComposerMenuOption = ComposerMentionOption | ComposerPromptOption
+
+function selectComposerMenuOption(option: ComposerMenuOption): void {
   if (composerReadOnly.value) return
-  const at = inputMessage.value.lastIndexOf('@')
-  const previousCharacter = at > 0 ? inputMessage.value[at - 1] ?? '' : ''
-  if (at < 0 || (at > 0 && !/\s/u.test(previousCharacter))) {
+  const token = activeComposerToken.value
+  const expectedTokenKind = option.kind === 'prompt' ? 'prompt' : 'mention'
+  if (!token || token.kind !== expectedTokenKind) {
     closeMentionMenu()
     return
   }
-  inputMessage.value = `${inputMessage.value.slice(0, at)}@${option.label} `
+
+  const currentText = inputMessage.value
+  const insertion = option.kind === 'prompt' ? option.promptText : `@${option.label} `
+  inputMessage.value = `${currentText.slice(0, token.start)}${insertion}${currentText.slice(token.end)}`
+  const caret = token.start + insertion.length
+  closeMentionMenu()
   if (option.kind === 'capability' && option.expert) chooseExpert(option.expert)
-  else closeMentionMenu()
-  void nextTick(() => composerInputRef.value?.focus())
+  void nextTick(() => composerInputRef.value?.focusAt(caret))
 }
 
 function onComposerKeydown(event: KeyboardEvent): void {
-  if (!mentionOpen.value) return
-  const options = composerMentionOptions.value
   if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    closeMentionMenu()
+    if (mentionOpen.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeMentionMenu()
+    } else if (composerMenuOpen.value) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeComposerMenu()
+    }
     return
   }
+
+  if (!mentionOpen.value) return
+  const options = composerMenuOptions.value
   if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && options.length) {
     event.preventDefault()
     event.stopPropagation()
@@ -524,7 +556,7 @@ function onComposerKeydown(event: KeyboardEvent): void {
     if (!option) return
     event.preventDefault()
     event.stopPropagation()
-    selectComposerMention(option)
+    selectComposerMenuOption(option)
   }
 }
 
@@ -711,6 +743,19 @@ const quickPrompts = [
   { label: '技能自评', text: '做一次技能自评' },
   { label: '岗位匹配', text: '我和目标岗位差距有多大？' },
 ]
+const composerMenuOptions = computed<ComposerMenuOption[]>(() => {
+  if (mentionMode.value === 'mention') return composerMentionOptions.value
+  const query = mentionQuery.value.trim().toLocaleLowerCase()
+  return quickPrompts
+    .filter(prompt => !query || `${prompt.label} ${prompt.text}`.toLocaleLowerCase().includes(query))
+    .map(prompt => ({
+      key: `prompt:${prompt.label}`,
+      kind: 'prompt' as const,
+      label: prompt.label,
+      detail: prompt.text,
+      promptText: prompt.text,
+    }))
+})
 const promptItems = [
   ...quickPrompts.map(prompt => ({
     key: prompt.label,
@@ -745,83 +790,42 @@ const attachmentCards = computed(() => attachments.value.map(attachment => ({
   showDelIcon: true,
 })))
 
-const composerDraftSynchronizer = new ComposerDraftSynchronizer()
 function composerScopeKey(): string {
   return JSON.stringify([resolveStudentId(), agentChat.activeSessionId || ''])
 }
 
-watch([inputMessage, composerInputRef, () => resolveStudentId(), () => agentChat.activeSessionId, composerRestoring], ([text]) => {
-  const scopeKey = composerScopeKey()
-  void composerDraftSynchronizer.schedule(
-    () => composerInputRef.value,
-    text,
-    (candidate) => candidate === inputMessage.value && scopeKey === composerScopeKey(),
-    (actualText) => {
-      if (!composerRestoring.value && scopeKey === composerScopeKey() && scopeKey === composerCompositionScope) {
-        inputMessage.value = actualText
-      }
-    },
-    () => !composerRestoring.value && scopeKey === composerScopeKey()
-      && (!composerCompositionScope || composerCompositionScope === scopeKey),
-  ).then(() => {
-    if (scopeKey === composerScopeKey() && !composerRestoring.value && !composerIsComposing()) {
-      composerCompositionScope = scopeKey
-    }
-  }).catch(() => {
-    // Keep the Vue draft intact if the editor's asynchronous write fails.
-    console.warn('AI composer draft sync failed')
-  })
-},{flush:'post'})
-
-let composerCompositionScope = ''
+const composerComposing = ref(false)
+const composerCompositionScope = ref('')
 function composerIsComposing(): boolean {
-  const composing = !!composerInputRef.value?.getSender()?.chatEditor.isComposition
-  if (composing && !composerCompositionScope) composerCompositionScope = composerScopeKey()
-  return composing
+  return composerComposing.value || !!composerInputRef.value?.isComposing()
 }
 
-let composerCompositionTarget: HTMLElement | null = null
-async function reconcileComposerAfterComposition(scopeKey: string) {
-  const sender = composerInputRef.value?.getSender()
-  if (!sender) return
-  await sender.nextTick()
-  await sender.nextTick()
-  if (composerInputRef.value?.getSender() !== sender || sender.chatEditor.isComposition || composerReadOnly.value
-    || !scopeKey || scopeKey !== composerScopeKey() || scopeKey !== composerCompositionScope) return
-  const actualText = sender.getText()
-  if (!composerDraftSynchronizer.shouldIgnoreChange(actualText)) {
-    inputMessage.value = actualText
-    updateMentionMenu(actualText)
-  }
+function onComposerCompositionStart(): void {
+  composerCompositionScope.value = composerScopeKey()
+  composerComposing.value = true
 }
 
-function onComposerCompositionStart() {
-  composerCompositionScope = composerScopeKey()
+function onComposerCompositionEnd(text: string): void {
+  const scopeKey = composerCompositionScope.value
+  composerComposing.value = false
+  composerCompositionScope.value = ''
+  if (!scopeKey || scopeKey !== composerScopeKey() || composerReadOnly.value || composerRestoring.value) return
+  inputMessage.value = text
+  updateMentionMenu(text)
 }
 
-function onComposerCompositionEnd() {
-  void reconcileComposerAfterComposition(composerCompositionScope)
+function onComposerTextInput(text: string): void {
+  if (composerReadOnly.value || composerIsComposing() || composerRestoring.value) return
+  composerMenuOpen.value = false
+  inputMessage.value = text
+  updateMentionMenu(text)
 }
 
-watch(composerInputRef, component => {
-  composerCompositionTarget?.removeEventListener('compositionstart', onComposerCompositionStart)
-  composerCompositionTarget?.removeEventListener('compositionend', onComposerCompositionEnd)
-  composerCompositionTarget = component?.getSender()?.chatElement.richText || null
-  composerCompositionTarget?.addEventListener('compositionstart', onComposerCompositionStart)
-  composerCompositionTarget?.addEventListener('compositionend', onComposerCompositionEnd)
-}, { flush: 'post', immediate: true })
-
-onBeforeUnmount(() => {
-  composerDraftSynchronizer.cancel()
-  composerCompositionTarget?.removeEventListener('compositionstart', onComposerCompositionStart)
-  composerCompositionTarget?.removeEventListener('compositionend', onComposerCompositionEnd)
-  composerCompositionTarget = null
-})
-
-function onSenderChange() {
+function commitComposerDraft(): void {
   if (composerReadOnly.value || composerIsComposing()) return
-  const actualText = composerInputRef.value?.getModelValue().text || ''
-  if (composerDraftSynchronizer.shouldIgnoreChange(actualText)) return
+  const scopeKey = composerScopeKey()
+  const actualText = composerInputRef.value?.getText()
+  if (actualText === undefined || scopeKey !== composerScopeKey() || actualText === inputMessage.value) return
   inputMessage.value = actualText
   updateMentionMenu(actualText)
 }
@@ -832,20 +836,18 @@ function onSenderSubmit() {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再发送。'
     return
   }
-  const text = composerInputRef.value?.getModelValue().text || ''
+  const text = composerInputRef.value?.getText() ?? inputMessage.value
   if ((!text.trim() && !readyFileIds().length && !pendingTaskRef.value && !pendingResourceUri.value) || composerBusy.value || attachmentsBusy.value) return
   closeComposerMenu()
+  const scopeKey = composerScopeKey()
   const unifiedAgentSubmission = taskCompanionEnabled && interactionMode.value === 'agent'
     && (unifiedConversationEnabled || !selectedExpert.value)
   void sendMessage(text).then(accepted => {
-    if (!accepted || !unifiedAgentSubmission) return
-    const sender = composerInputRef.value
-    if (sender?.getText() !== text) return
-    sender.clear()
+    if (!accepted || !unifiedAgentSubmission || scopeKey !== composerScopeKey()) return
+    if (composerInputRef.value?.getText() !== text) return
     if (inputMessage.value === text) inputMessage.value = ''
   })
-  if (!unifiedAgentSubmission) {
-    composerInputRef.value?.clear()
+  if (!unifiedAgentSubmission && scopeKey === composerScopeKey()) {
     inputMessage.value = ''
   }
 }
@@ -880,10 +882,10 @@ async function prepareTask(prompt: string) {
     return
   }
   sessionStartError.value = ''
+  closeMentionMenu()
   inputMessage.value = prompt
   await nextTick()
-  await composerDraftSynchronizer.flush()
-  composerInputRef.value?.focus('mark')
+  composerInputRef.value?.focusAtEnd()
 }
 
 function scrollToBottom() {
@@ -1312,7 +1314,7 @@ async function clearChat() {
     return
   }
   sessionStartError.value=''
-  onSenderChange()
+  commitComposerDraft()
   if (canReuseCurrentBlankSession()) {
     closeComposerMenu()
     workspaceView.value = 'chat'
@@ -1361,7 +1363,7 @@ async function onSelectConversation(sessionId: string, initialRestore = false) {
     sessionStartError.value = '输入法正在组合文字，请确认输入后再切换会话。'
     return
   }
-  onSenderChange()
+  commitComposerDraft()
   clearAllTimers()
   stopAllPolls()
   legacySendSequence++
@@ -1423,7 +1425,7 @@ async function onFilesSelected(e: Event) {
   input.value = ''
 }
 
-function onPastedFiles(_firstFile: File, files: FileList) {
+function onPastedFiles(files: File[]) {
   void uploadSelectedFiles(files)
 }
 
@@ -1753,8 +1755,15 @@ function displayThinkingParas(thinking: string): string[] {
         :busy="composerBusy || sessionRestorePending"
         :disabled="composerReadOnly"
         :tall="isEmptyChat"
-        @keydown.capture="onComposerKeydown"
-        @keydown.esc="closeComposerMenu"
+        :model-value="inputMessage"
+        :placeholder="speechListening ? '正在听写…' : composerPlaceholder"
+        @update:model-value="onComposerTextInput"
+        @keydown="onComposerKeydown"
+        @escape="closeComposerMenu"
+        @composition-start="onComposerCompositionStart"
+        @composition-end="onComposerCompositionEnd"
+        @submit="onSenderSubmit"
+        @paste-files="onPastedFiles"
       >
         <template #queue>
         <ConversationQueue v-if="unifiedConversationEnabled" class="ai-composer__queue" :items="task.context?.inbox||[]" :paused="task.context?.queue_paused"
@@ -1809,23 +1818,26 @@ function displayThinkingParas(thinking: string): string[] {
         </template>
 
         <template #mentions>
-        <div v-if="mentionOpen" class="composer-mention-menu" role="listbox" aria-label="可指定的能力和资料">
-          <p class="composer-mention-menu__heading">指定本轮能力或已关联资料</p>
+        <div v-if="mentionOpen" class="composer-mention-menu" role="listbox" :aria-label="mentionMode === 'prompt' ? '快捷提示' : '可指定的能力和资料'">
+          <p class="composer-mention-menu__heading">{{ mentionMode === 'prompt' ? '快捷提示' : '指定本轮能力或已关联资料' }}</p>
           <button
-            v-for="(option, index) in composerMentionOptions"
+            v-for="(option, index) in composerMenuOptions"
             :key="option.key"
             type="button"
             role="option"
             :aria-selected="index === mentionActiveIndex"
             :class="{ 'is-active': index === mentionActiveIndex }"
             @mousedown.prevent
-            @click="selectComposerMention(option)"
+            @click="selectComposerMenuOption(option)"
           >
-            <Icon :icon="option.kind === 'capability' ? 'lucide:sparkles' : 'lucide:file-text'" :width="15" />
+            <Icon :icon="option.kind === 'capability' ? 'lucide:sparkles' : option.kind === 'prompt' ? 'lucide:zap' : 'lucide:file-text'" :width="15" />
             <span class="composer-mention-menu__copy"><strong>{{ option.label }}</strong><small>{{ option.detail }}</small></span>
             <span v-if="option.kind === 'capability'" class="composer-mention-menu__kind">能力</span>
+            <span v-else-if="option.kind === 'prompt'" class="composer-mention-menu__kind">提示</span>
           </button>
-          <p v-if="!composerMentionOptions.length" class="composer-mention-menu__empty">目前没有匹配的可用能力或已关联资料。</p>
+          <p v-if="!composerMenuOptions.length" class="composer-mention-menu__empty">
+            {{ mentionMode === 'prompt' ? '没有匹配的快捷提示。' : '目前没有匹配的可用能力或已关联资料。' }}
+          </p>
         </div>
         </template>
         <template #status>
@@ -1837,64 +1849,50 @@ function displayThinkingParas(thinking: string): string[] {
           <p v-if="pendingResourceUri && !routeReferenceSessionMismatch" class="ai-task-reference">已关联：{{ pendingResourceLabel }}。发送后会核对这份资料的当前版本。</p>
           <p v-if="resourceRefError" class="ai-task-reference">业务资料引用不可用：{{ resourceRefError }}</p>
         </template>
-        <template #input>
-          <XSender
-            ref="composerInputRef"
-            class="ai-composer__sender"
-            variant="updown"
-            submit-type="enter"
-            :placeholder="composerPlaceholder"
-            :disabled="composerReadOnly"
-            :loading="composerBusy"
-            :auto-focus="false"
-            @change="onSenderChange"
-            @submit="onSenderSubmit"
-            @paste-file="onPastedFiles"
+        <template #leading>
+          <div class="ai-composer__actions">
+            <input
+              ref="fileInputRef"
+              type="file"
+              class="ai-composer__file"
+              multiple
+              accept=".txt,.md,.json,.csv,.pdf,.doc,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp"
+              @change="onFilesSelected"
+            >
+            <button type="button" class="icon-btn icon-btn--plus" title="添加到任务" aria-label="添加到任务" :aria-expanded="composerMenuOpen" :disabled="loading || composerReadOnly" @click="toggleComposerMenu">
+              <Icon :icon="composerMenuOpen ? 'lucide:x' : 'lucide:plus'" :width="18" />
+            </button>
+            <button type="button" class="icon-btn" title="上传附件" aria-label="上传附件" :disabled="(loading && !unifiedConversationEnabled) || composerReadOnly || task.inputAdmissionBusy || attachmentsBusy" @click="openFilePicker"><Icon icon="lucide:paperclip" :width="16" /></button>
+          </div>
+        </template>
+        <template #voice>
+          <button
+            type="button"
+            class="icon-btn"
+            :class="{ 'is-active': speechListening }"
+            :disabled="loading || composerReadOnly || !speechSupported"
+            :title="speechSupported ? (speechListening ? '停止语音' : '语音输入') : '当前浏览器不支持语音输入'"
+            @click="toggleSpeech()"
           >
-            <template #prefix>
-              <div class="ai-composer__actions">
-              <input
-                ref="fileInputRef"
-                type="file"
-                class="ai-composer__file"
-                multiple
-                accept=".txt,.md,.json,.csv,.pdf,.doc,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp"
-                @change="onFilesSelected"
-              >
-              <button type="button" class="icon-btn icon-btn--plus" title="添加到任务" aria-label="添加到任务" :aria-expanded="composerMenuOpen" :disabled="loading || composerReadOnly" @click="toggleComposerMenu">
-                <Icon :icon="composerMenuOpen ? 'lucide:x' : 'lucide:plus'" :width="18" />
-              </button>
-              <button type="button" class="icon-btn" title="上传附件" aria-label="上传附件" :disabled="(loading && !unifiedConversationEnabled) || composerReadOnly || task.inputAdmissionBusy || attachmentsBusy" @click="openFilePicker"><Icon icon="lucide:paperclip" :width="16" /></button>
-              <button
-                type="button"
-                class="icon-btn"
-                :class="{ 'is-active': speechListening }"
-                :disabled="loading || composerReadOnly || !speechSupported"
-                :title="speechSupported ? (speechListening ? '停止语音' : '语音输入') : '当前浏览器不支持语音输入'"
-                @click="toggleSpeech()"
-              >
-                <Icon :icon="speechListening ? 'lucide:mic-off' : 'lucide:mic'" :width="16" />
-              </button>
-              <span v-if="speechError" class="ai-composer__speech-err">{{ speechError }}</span>
-              </div>
-            </template>
-            <template #action-list>
-              <div class="ai-composer__right">
-              <button v-if="currentTurnCanStop" type="button" class="icon-btn"
-                :disabled="task.inboxBusy||task.runControlSnapshot?.cancel_requested" aria-label="停止当前回合，保留排队消息"
-                @click="task.mutateInbox('stop')"><Icon icon="lucide:square" :width="16" /></button>
-              <button
-                type="button"
-                class="send-btn"
-                :disabled="(!inputMessage.trim() && !readyFileIds().length && !pendingTaskRef && !pendingResourceUri) || composerBusy || composerReadOnly || attachmentsBusy"
-                :aria-label="composerBusy ? '正在发送' : '发送'"
-                @click="onSenderSubmit"
-              >
-                <Icon :icon="composerBusy ? 'lucide:loader-circle' : 'lucide:arrow-up'" :class="{ 'send-btn__spinner': composerBusy }" :width="18" />
-              </button>
-              </div>
-            </template>
-          </XSender>
+            <Icon :icon="speechListening ? 'lucide:mic-off' : 'lucide:mic'" :width="16" />
+          </button>
+          <span v-if="speechError" class="ai-composer__speech-err">{{ speechError }}</span>
+        </template>
+        <template #actions>
+          <div class="ai-composer__right">
+            <button v-if="currentTurnCanStop" type="button" class="icon-btn"
+              :disabled="task.inboxBusy||task.runControlSnapshot?.cancel_requested" aria-label="停止当前回合，保留排队消息"
+              @click="task.mutateInbox('stop')"><Icon icon="lucide:square" :width="16" /></button>
+            <button
+              type="button"
+              class="send-btn"
+              :disabled="(!inputMessage.trim() && !readyFileIds().length && !pendingTaskRef && !pendingResourceUri) || composerBusy || composerReadOnly || attachmentsBusy"
+              :aria-label="composerBusy ? '正在发送' : '发送'"
+              @click="onSenderSubmit"
+            >
+              <Icon :icon="composerBusy ? 'lucide:loader-circle' : 'lucide:arrow-up'" :class="{ 'send-btn__spinner': composerBusy }" :width="18" />
+            </button>
+          </div>
         </template>
         <template #hint>
         <div class="ai-composer__hint">
