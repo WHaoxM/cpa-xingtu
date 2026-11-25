@@ -1,0 +1,218 @@
+import { cpaWorkbenchApi } from './session-api'
+import type { ConversationInputBody } from '../../../../src/api/agentTask'
+
+type History = Awaited<ReturnType<typeof cpaWorkbenchApi.readHistory>>
+type Message = History['messages'][number]
+type WireEntry = {
+  type: 'event'
+  event: { type: string; seq: number; time: number; data: object; surfaceOp?: 'append' }
+}
+
+const RUN_USER_ID = /^task-user-(run_[a-f\d]+)$/
+const RECENT_MESSAGES = 40
+const MAX_MESSAGES_PER_WINDOW = 100
+const last = <T>(items: readonly T[]): T | undefined => items[items.length - 1]
+
+function record(seq: number, time: number, type: string, data: object, append = false): WireEntry {
+  return { type: 'event', event: { type, seq, time, data, ...(append ? { surfaceOp: 'append' } : {}) } }
+}
+
+function timeOf(value?: string) {
+  const time = value ? Date.parse(value) : NaN
+  return Number.isFinite(time) ? time : 0
+}
+
+function displayEnd(message: Message): object {
+  switch (message.outcome?.status) {
+    case 'completed': return { kind: 'completed' }
+    case 'partial': return { kind: 'error', error: { message: '此回复仅部分完成，请查看已保存内容。' } }
+    case 'failed': return { kind: 'error', error: { message: '此轮任务未成功完成。' } }
+    default: return { kind: 'cpa/recorded-message' }
+  }
+}
+
+/**
+ * Project the CPA display timeline, not the upstream execution log. Each
+ * canonical message has a render-only group: 3 wire entries for a user
+ * message, 5 for an assistant reply. With the server-confirmed prefix counts,
+ * ids and sequence numbers remain stable when paging or reconnecting.
+ */
+function makeRecords(page: History, requestForRun: (runId: string) => string | undefined) {
+  let seq = page.window.start * 3 + page.window.preceding_assistants * 2
+  return page.messages.map((message, index) => {
+    const turn = page.window.start + index + 1
+    const time = timeOf(message.timestamp)
+    const rows = [record(seq++, time, 'turn/start', { turn })]
+    const parts = [{ type: 'text', text: message.content }]
+    for (const title of message.attachments) parts.push({ type: 'text', text: '\n附件：' + title })
+    const content = { id: message.messageId, role: message.role, content: parts }
+    if (message.role === 'user') {
+      const runId = RUN_USER_ID.exec(message.messageId)?.[1]
+      const rpcId = runId && requestForRun(runId)
+      rows.push(record(seq++, time, 'user/message', {
+        ...content, source: { kind: 'user', ...(rpcId ? { rpcId } : {}) },
+      }, true))
+    } else {
+      rows.push(record(seq++, time, 'step/start', { turn, step: 1 }))
+      rows.push(record(seq++, time, 'assistant/message', {
+        turn, step: 1, message: { ...content, source: { kind: 'plugin', plugin: 'cpa-public-history' } }, stream: [],
+      }, true))
+      rows.push(record(seq++, time, 'step/end', { turn, step: 1 }))
+    }
+    rows.push(record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
+    return { ordinal: turn - 1, id: message.messageId, rows }
+  })
+}
+
+type Group = ReturnType<typeof makeRecords>[number]
+type Pending = { key: string; input: ConversationInputBody; inputId?: string; runId?: string }
+
+function boundedCount(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    ? Math.min(MAX_MESSAGES_PER_WINDOW, value)
+    : RECENT_MESSAGES
+}
+
+function sleep(signal: AbortSignal, ms: number) {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise<void>(resolve => {
+    const stop = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+      resolve()
+    }
+    const timer = setTimeout(stop, ms)
+    signal.addEventListener('abort', stop, { once: true })
+  })
+}
+
+export function createHistoryJournal() {
+  const submitted = new Map<string, Map<string, Pending>>()
+
+  function admitted(sessionId: string, runId: string) {
+    return [...(submitted.get(sessionId)?.values() ?? [])].find(item => item.runId === runId)?.key
+  }
+
+  async function reconcileReceipts(sessionId: string, page: History, signal: AbortSignal) {
+    const entries = submitted.get(sessionId)
+    if (!entries?.size || !page.messages.some(message => RUN_USER_ID.test(message.messageId))) return
+    // Receipt lookup is owner-scoped and read-only; observing or reconnecting
+    // must never send the input again, even if it waited in the inbox.
+    for (const item of entries.values()) {
+      if (!item.inputId || item.runId) continue
+      signal.throwIfAborted()
+      const receipt = await cpaWorkbenchApi.readInputReceipt(sessionId, item.inputId)
+      if (receipt.run_id) item.runId = receipt.run_id
+    }
+  }
+
+  async function submit(sessionId: string, key: string, message: string, fileIds: string[], mode: string, signal?: AbortSignal) {
+    const requests = submitted.get(sessionId) ?? new Map<string, Pending>()
+    submitted.set(sessionId, requests)
+    const existing = requests.get(key)
+    if (existing && (existing.input.message !== message ||
+        JSON.stringify(existing.input.attachment_ids) !== JSON.stringify(fileIds))) {
+      throw new Error('同一发送操作不能替换内容。')
+    }
+    if (existing?.inputId) return
+    signal?.throwIfAborted()
+    const snapshot = existing ? undefined : await cpaWorkbenchApi.readInputs(sessionId)
+    if (!existing && !Number.isSafeInteger(snapshot?.task?.revision)) throw new Error('未能确认会话版本，未发送。')
+    if (!existing && mode === 'steer' && snapshot?.task?.active_run_id) {
+      throw new Error('星途当前运行不支持立即改向；请选择排队或先停止任务。')
+    }
+    const input = existing?.input ?? {
+      message, attachment_ids: fileIds, expected_revision: snapshot!.task.revision,
+      settings: { conversation_profile: 'unified-v1' as const, plan_mode: false },
+    }
+    const pending = existing ?? { key, input }
+    requests.set(key, pending)
+    signal?.throwIfAborted()
+    const response = await cpaWorkbenchApi.submit(sessionId, input, key)
+    if (!response.receipt?.input_id) throw new Error('尚不能确认输入是否被接收，请先重读会话，不要盲目重发。')
+    pending.inputId = response.receipt.input_id
+    pending.runId = response.receipt.run_id
+  }
+
+  async function page(sessionId: string, request: { throughSeq?: unknown; beforeSeq?: unknown; maxMessages?: unknown }, signal: AbortSignal) {
+    const maxMessages = boundedCount(request.maxMessages)
+    const cutoff = Math.min(
+      typeof request.throughSeq === 'number' ? request.throughSeq : Number.MAX_SAFE_INTEGER,
+      typeof request.beforeSeq === 'number' ? request.beforeSeq - 1 : Number.MAX_SAFE_INTEGER,
+    )
+    let window = await cpaWorkbenchApi.readHistory(sessionId)
+    let groups: Group[] = []
+    while (true) {
+      signal.throwIfAborted()
+      const current = makeRecords(window, runId => admitted(sessionId, runId))
+        .filter(group => (group.rows[0]?.event.seq ?? Number.MAX_SAFE_INTEGER) <= cutoff)
+      groups = [...current, ...groups]
+      if (window.window.start === 0 || groups.length >= maxMessages || !window.window.before_message_id) break
+      const previous = await cpaWorkbenchApi.readHistory(sessionId, window.window.before_message_id)
+      if (previous.window.end !== window.window.start || !previous.messages.length) {
+        throw new Error('读取较早消息时，历史窗口已变化。请重新打开会话。')
+      }
+      window = previous
+    }
+    const selected = groups.slice(-maxMessages)
+    return {
+      records: selected.flatMap(group => group.rows.filter(row => row.event.seq <= cutoff)),
+      hasMore: (selected[0]?.ordinal ?? 0) > 0,
+    }
+  }
+
+  async function* follow(sessionId: string, request: { maxMessages?: unknown }, signal: AbortSignal) {
+    signal.throwIfAborted()
+    let history = await cpaWorkbenchApi.readHistory(sessionId)
+    await reconcileReceipts(sessionId, history, signal)
+    const groups = makeRecords(history, runId => admitted(sessionId, runId))
+    const records = groups.slice(-boundedCount(request.maxMessages))
+    let tail = last(groups)
+    let watermark = (tail && last(tail.rows)?.event.seq) ?? -1
+    const inputs = await cpaWorkbenchApi.readInputs(sessionId)
+    signal.throwIfAborted()
+    yield {
+      type: 'snapshot',
+      header: { version: 4, id: sessionId, createdAt: timeOf(history.messages[0]?.timestamp), isSeeded: false },
+      cursor: watermark,
+      records: records.flatMap(group => group.rows),
+      hasMore: (records[0]?.ordinal ?? 0) > 0,
+      projections: {
+        asOfSeq: watermark,
+        values: { sessionListMetadata: { blank: !tail, lastPromptAt: null } },
+      },
+      assistantStream: { revision: 0 },
+    }
+    let active = !!inputs.task?.active_run_id
+    // This carrier re-reads only the selected session. A persisted reply is
+    // appended from history; provider deltas are never promoted into a reply.
+    while (!signal.aborted) {
+      await sleep(signal, active ? 1400 : 2400)
+      if (signal.aborted) return
+      const [fresh, snapshot] = await Promise.all([
+        cpaWorkbenchApi.readHistory(sessionId), cpaWorkbenchApi.readInputs(sessionId),
+      ])
+      signal.throwIfAborted()
+      active = !!snapshot.task?.active_run_id
+      if (fresh.window.end === history.window.end &&
+          last(fresh.messages)?.messageId === last(history.messages)?.messageId) continue
+      await reconcileReceipts(sessionId, fresh, signal)
+      const next = makeRecords(fresh, runId => admitted(sessionId, runId))
+      if (tail && !next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id)) {
+        throw new Error('历史窗口已改变，无法沿旧序号继续。请重新打开该会话。')
+      }
+      for (const group of next) {
+        if (group.ordinal <= (tail?.ordinal ?? -1)) continue
+        for (const entry of group.rows) {
+          if (entry.event.seq !== watermark + 1) throw new Error('星途会话消息序号不连续，需要重新读取。')
+          watermark = entry.event.seq
+          yield entry
+        }
+        tail = group
+      }
+      history = fresh
+    }
+  }
+
+  return { page, follow, submit }
+}

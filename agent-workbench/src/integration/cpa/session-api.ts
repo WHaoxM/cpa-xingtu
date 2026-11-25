@@ -13,6 +13,7 @@ import {
   submitConversationInput,
   subscribeConversationEvents,
   type ConversationInputBody,
+  type ConversationInputReceipt,
   type InteractionAnswer,
 } from '../../../../src/api/agentTask'
 import { getAgentFileEvents, uploadAgentFile } from '../../../../src/api/agentMedia'
@@ -30,6 +31,13 @@ type CareerAnalysis = {
     analysis: string
     sources: { title: string; url: string | null; published_at?: string | null }[]
   } | null
+}
+
+type HistoryWindow = {
+  start: number
+  end: number
+  preceding_assistants: number
+  before_message_id: string | null
 }
 
 function requireHttp() {
@@ -68,23 +76,49 @@ export const cpaWorkbenchApi = {
     return session
   },
 
-  async readSession(sessionId: string, limit = 50) {
+  readInputs: async (sessionId: string) => {
+    requireHttp()
+    requireId(sessionId)
+    return readData(await readConversationInputs(sessionId))
+  },
+
+  async readInputReceipt(sessionId: string, inputId: string) {
     requireHttp()
     const sid = requireId(sessionId)
-    const [historyReply, inputsReply] = await Promise.all([
-      httpGet<{ messages: AgentHistoryMessage[] }>(`/api/agent/session/${sid}/history`, { limit }),
-      readConversationInputs(sessionId),
-    ])
-    const messages = readData(historyReply).messages
-      .filter(({ role }) => role === 'user' || role === 'assistant')
-      .map(({ id, message_id, turn_id, role, content, timestamp, created_at, outcome, parts, metadata }) => ({
-        id, message_id, turn_id, role, content, timestamp, created_at,
+    const receipt = readData(await httpGet<ConversationInputReceipt>(
+      `/api/agent/session/${sid}/inputs`, { input_id: inputId },
+    )).receipt
+    if (receipt?.input_id !== inputId) throw new Error('输入接收记录与当前请求不一致。')
+    return receipt
+  },
+
+  async readHistory(sessionId: string, before?: string) {
+    requireHttp()
+    const sid = requireId(sessionId)
+    const page = readData(await httpGet<{ messages: AgentHistoryMessage[]; history_window: HistoryWindow }>(
+      `/api/agent/session/${sid}/history`, { limit: 100, view: 'window', before_message_id: before },
+    ))
+    const window = page.history_window
+    if (!window || !Number.isSafeInteger(window.start) || !Number.isSafeInteger(window.end) ||
+        !Number.isSafeInteger(window.preceding_assistants) || window.start < 0 ||
+        window.preceding_assistants < 0 || window.preceding_assistants > window.start ||
+        window.end - window.start !== page.messages.length) {
+      throw new Error('服务未返回可确认的历史分页边界。')
+    }
+    const messages = page.messages.map(({ id, message_id, role, content, timestamp, created_at, outcome, parts, metadata }) => {
+      const messageId = message_id ?? id
+      if (!messageId || (role !== 'user' && role !== 'assistant')) throw new Error('服务未返回有效的历史消息身份。')
+      return {
+        messageId, role, content, timestamp: timestamp ?? created_at,
         outcome: outcome ?? metadata?.outcome,
         attachments: (parts ?? metadata?.parts_v1 ?? [])
           .flatMap(part => part.type === 'attachment' && part.title ? [part.title] : []),
-      }))
-    // Keep snapshot identity and revision; terminal status is not inferred from the reply text.
-    return { messages, inputs: readData(inputsReply) }
+      }
+    })
+    if ((window.start === 0 ? null : messages[0]?.messageId) !== window.before_message_id) {
+      throw new Error('服务返回的历史分页标记不一致。')
+    }
+    return { messages, window }
   },
 
   async submit(sessionId: string, input: ConversationInputBody, userOperationKey: string) {
