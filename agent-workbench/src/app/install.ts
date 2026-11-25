@@ -1,5 +1,7 @@
 import { currentAccount } from '../../../src/api/auth'
+import { UserRole } from '../../../src/types/user'
 import { makeCpaConnection } from '../integration/cpa/connection'
+import { cpaWorkbenchApi } from '../integration/cpa/session-api'
 
 type BootRow = { id: string; url: string }
 type WorkbenchWindow = Window & {
@@ -46,13 +48,25 @@ async function start() {
   // The document is same-origin with the rest of Xingtu. Its static assets
   // convey no authority: use the existing authenticated request and fail
   // explicitly if this is opened as an anonymous or unavailable session.
-  await currentAccount()
+  const account = await currentAccount()
+  if (account.role !== UserRole.STUDENT) throw new Error('此入口仅对星途学生账号开放。')
+  const requested = new URLSearchParams(location.search).get('session_id')
+  let initialSession: string | undefined
+  if (requested) {
+    if (!/^session_[A-Za-z\d_-]{1,96}$/.test(requested)) throw new Error('会话标识错误。')
+    // The pinned navigation service checks the server-owned list when it
+    // restores dsh.sessions.current. Seed only a session that the current
+    // principal has independently read, never an arbitrary URL value.
+    await cpaWorkbenchApi.readInputs(requested)
+    initialSession = requested
+    localStorage.setItem('dsh.sessions.current', JSON.stringify({ sessionId: requested }))
+  }
   const app = window as WorkbenchWindow
   const graph = app.__DSH_BOOT__
   if (!graph?.entries.length) throw new Error('缺少锁定版本的工作台启动清单。')
   if (app.__DSH_TRANSPORT__ !== undefined) throw new Error('工作台传输已重复初始化。')
   app.__DSH_TRANSPORT__ = {
-    rpc: makeCpaConnection(),
+    rpc: makeCpaConnection(account.id, initialSession),
     loadBundle: createStaticBundleLoader(graph.entries),
   }
   const path = document.querySelector<HTMLScriptElement>('script[data-shell]')?.dataset.shell

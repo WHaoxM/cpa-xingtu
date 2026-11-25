@@ -169,7 +169,10 @@ await build({
   mode: process.argv[2] ?? 'backend-dev',
   // This independent document has no mock backend, even when the rest of
   // the application is built for its separate fixture-only demonstration.
-  define: { 'import.meta.env.VITE_API_MODE': JSON.stringify('http') },
+  define: {
+    'import.meta.env.VITE_API_MODE': JSON.stringify('http'),
+    'import.meta.env.VITE_API_BASE_URL': JSON.stringify(''),
+  },
   resolve: { alias: { '@': join(site, 'src') } },
   build: {
     outDir: dist,

@@ -3,6 +3,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
+import { harnessWorkbenchAssets } from './agent-workbench/scripts/site-assets'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -22,6 +23,7 @@ export default defineConfig(({ mode }) => {
     base: '/',
     plugins: [
       vue(),
+      harnessWorkbenchAssets(),
       // Keep backend replay screenshots focused on the product UI while
       // preserving Vue DevTools in ordinary local development.
       ...(!backendDev ? [vueDevTools()] : []),

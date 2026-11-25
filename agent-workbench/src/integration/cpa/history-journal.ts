@@ -1,5 +1,5 @@
-import { cpaWorkbenchApi } from './session-api'
-import type { ConversationInputBody } from '../../../../src/api/agentTask'
+import { cpaWorkbenchApi, followWorkbenchSession } from './session-api'
+import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
 
 type History = Awaited<ReturnType<typeof cpaWorkbenchApi.readHistory>>
 type Message = History['messages'][number]
@@ -86,8 +86,34 @@ function sleep(signal: AbortSignal, ms: number) {
   })
 }
 
-export function createHistoryJournal() {
+export function createHistoryJournal(
+  observe: (sessionId: string, value: ConversationInputReceipt) => void,
+) {
   const submitted = new Map<string, Map<string, Pending>>()
+  const listeners = new Map<string, Set<() => void>>()
+
+  function wake(sessionId: string) {
+    listeners.get(sessionId)?.forEach(listener => listener())
+  }
+
+  function waitForUpdates(sessionId: string, signal: AbortSignal, ms: number) {
+    if (signal.aborted) return Promise.resolve()
+    const waiting = listeners.get(sessionId) ?? new Set<() => void>()
+    listeners.set(sessionId, waiting)
+    return new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer)
+        waiting.delete(done)
+        if (!waiting.size) listeners.delete(sessionId)
+        signal.removeEventListener('abort', done)
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      waiting.add(done)
+      signal.addEventListener('abort', done, { once: true })
+      if (signal.aborted) done()
+    })
+  }
 
   function admitted(sessionId: string, runId: string) {
     return [...(submitted.get(sessionId)?.values() ?? [])].find(item => item.runId === runId)?.key
@@ -132,6 +158,8 @@ export function createHistoryJournal() {
     if (!response.receipt?.input_id) throw new Error('尚不能确认输入是否被接收，请先重读会话，不要盲目重发。')
     pending.inputId = response.receipt.input_id
     pending.runId = response.receipt.run_id
+    observe(sessionId, response)
+    wake(sessionId)
   }
 
   async function page(sessionId: string, request: { throughSeq?: unknown; beforeSeq?: unknown; maxMessages?: unknown }, signal: AbortSignal) {
@@ -171,6 +199,7 @@ export function createHistoryJournal() {
     let watermark = (tail && last(tail.rows)?.event.seq) ?? -1
     const inputs = await cpaWorkbenchApi.readInputs(sessionId)
     signal.throwIfAborted()
+    observe(sessionId, inputs)
     yield {
       type: 'snapshot',
       header: { version: 4, id: sessionId, createdAt: timeOf(history.messages[0]?.timestamp), isSeeded: false },
@@ -184,33 +213,71 @@ export function createHistoryJournal() {
       assistantStream: { revision: 0 },
     }
     let active = !!inputs.task?.active_run_id
-    // This carrier re-reads only the selected session. A persisted reply is
-    // appended from history; provider deltas are never promoted into a reply.
-    while (!signal.aborted) {
-      await sleep(signal, active ? 1400 : 2400)
-      if (signal.aborted) return
-      const [fresh, snapshot] = await Promise.all([
-        cpaWorkbenchApi.readHistory(sessionId), cpaWorkbenchApi.readInputs(sessionId),
-      ])
-      signal.throwIfAborted()
-      active = !!snapshot.task?.active_run_id
-      if (fresh.window.end === history.window.end &&
-          last(fresh.messages)?.messageId === last(history.messages)?.messageId) continue
-      await reconcileReceipts(sessionId, fresh, signal)
-      const next = makeRecords(fresh, runId => admitted(sessionId, runId))
-      if (tail && !next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id)) {
-        throw new Error('历史窗口已改变，无法沿旧序号继续。请重新打开该会话。')
-      }
-      for (const group of next) {
-        if (group.ordinal <= (tail?.ordinal ?? -1)) continue
-        for (const entry of group.rows) {
-          if (entry.event.seq !== watermark + 1) throw new Error('星途会话消息序号不连续，需要重新读取。')
-          watermark = entry.event.seq
-          yield entry
+    const feed = new AbortController()
+    const cancelFeed = () => feed.abort()
+    signal.addEventListener('abort', cancelFeed, { once: true })
+    let cursor = 0
+    let fatal: unknown
+    const live = (async () => {
+      while (!feed.signal.aborted) {
+        try {
+          await followWorkbenchSession(sessionId, {
+            after: cursor, signal: feed.signal,
+            apply(event) {
+              cursor = event.cursor
+              // A worker event is a nudge to read the actual history/run,
+              // not an authorization to publish an uncommitted reply.
+              if (event.visible?.kind !== 'answer') wake(sessionId)
+            },
+          })
+        } catch (error) {
+          if (feed.signal.aborted) return
+          if (error && typeof error === 'object' && 'status' in error &&
+              [401, 403, 409].includes(Number(error.status))) {
+            fatal = error
+            wake(sessionId)
+            return
+          }
+          await sleep(feed.signal, 1600)
         }
-        tail = group
       }
-      history = fresh
+    })()
+    // Reconcile only the selected session, serialized even if several feed
+    // events arrive together. Timer fallback handles ordinary messages and
+    // events delivered between the read and a newly waiting observer.
+    try {
+      while (!signal.aborted) {
+        await waitForUpdates(sessionId, signal, active ? 1700 : 7800)
+        if (signal.aborted) return
+        if (fatal) throw fatal
+        const [fresh, snapshot] = await Promise.all([
+          cpaWorkbenchApi.readHistory(sessionId), cpaWorkbenchApi.readInputs(sessionId),
+        ])
+        signal.throwIfAborted()
+        observe(sessionId, snapshot)
+        active = !!snapshot.task?.active_run_id
+        if (fresh.window.end === history.window.end &&
+            last(fresh.messages)?.messageId === last(history.messages)?.messageId) continue
+        await reconcileReceipts(sessionId, fresh, signal)
+        const next = makeRecords(fresh, runId => admitted(sessionId, runId))
+        if (tail && !next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id)) {
+          throw new Error('历史窗口已改变，无法沿旧序号继续。请重新打开该会话。')
+        }
+        for (const group of next) {
+          if (group.ordinal <= (tail?.ordinal ?? -1)) continue
+          for (const entry of group.rows) {
+            if (entry.event.seq !== watermark + 1) throw new Error('星途会话消息序号不连续，需要重新读取。')
+            watermark = entry.event.seq
+            yield entry
+          }
+          tail = group
+        }
+        history = fresh
+      }
+    } finally {
+      signal.removeEventListener('abort', cancelFeed)
+      feed.abort()
+      await live
     }
   }
 

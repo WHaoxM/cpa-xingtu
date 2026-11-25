@@ -1,6 +1,7 @@
 import { currentAccount } from '../../../../src/api/auth'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
+import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
 
 type Failure = { ok: false; error: { code: string; message: string; details: object } }
 const ok = (value: unknown) => ({ ok: true as const, value })
@@ -65,9 +66,33 @@ const grantFor = (id: string) => ({
  * to an upstream Host, its cookie, a shell or an API endpoint derived from RPC
  * input. A CPA account is required on each fresh generation.
  */
-export function makeCpaConnection() {
-  const journal = createHistoryJournal()
+export function makeCpaConnection(ownerId: string, initialSession?: string) {
+  const verifyOwner = async () => {
+    if ((await currentAccount()).id !== ownerId) throw new Error('星途登录账号已改变，请刷新工作台。')
+  }
+  type PublicRun = { running: boolean; activeId?: string; error?: string }
+  const observations = new Map<string, PublicRun>()
+  const runListeners = new Set<() => void>()
+  const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt) => {
+    const before = observations.get(session)
+    const activeId = snapshot.task?.active_run_id || undefined
+    const status = snapshot.run?.status ?? snapshot.task?.active_run_status
+    const running = !!activeId && !['completed', 'failed', 'cancelled', 'partial', 'needs_reconciliation',
+      'waiting_input', 'waiting_authorization', 'paused'].includes(status ?? '')
+    const previousRun = before?.activeId && snapshot.task?.turns?.find(turn => turn.run_id === before.activeId)
+    const result = status ?? (previousRun ? previousRun.status : undefined)
+    const error = result === 'failed' ? '星途任务未成功完成。'
+      : result === 'partial' ? '星途任务仅部分完成。'
+      : result === 'needs_reconciliation' ? '星途任务需要核对状态，暂勿重复发送。'
+      : !activeId ? before?.error : undefined
+    const next = { running, activeId, error }
+    if (before?.running === running && before.activeId === activeId && before.error === error) return
+    observations.set(session, next)
+    runListeners.forEach(wake => wake())
+  })
+  if (initialSession) sessionKey(initialSession)
   const owned = new Set<string>()
+  if (initialSession) owned.add(initialSession) // independently authorized by the installer
   const accessListeners = new Set<() => void>()
   const remember = (id: string) => {
     if (owned.has(id)) return
@@ -75,6 +100,7 @@ export function makeCpaConnection() {
     accessListeners.forEach(listener => listener())
   }
   async function* access(signal: AbortSignal) {
+    await verifyOwner()
     const sessions = await cpaWorkbenchApi.listSessions()
     signal.throwIfAborted()
     for (const row of sessions) remember(sessionKey(row.session_id))
@@ -104,6 +130,33 @@ export function makeCpaConnection() {
       }
     }
   }
+  async function* forwardPublicRunStatus(signal: AbortSignal) {
+    const emitted = new Map<string, PublicRun>()
+    while (!signal.aborted) {
+      for (const [session, value] of observations) {
+        if (signal.aborted) return
+        const previous = emitted.get(session)
+        if (previous === value) continue
+        emitted.set(session, value)
+        if (!previous || previous.running !== value.running) {
+          yield { type: 'emit', event: 'api-session/status', args: [session, value.running] }
+        }
+        if (value.error && value.error !== previous?.error) {
+          yield { type: 'emit', event: 'api-session/error', args: [session, value.error] }
+        }
+      }
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          signal.removeEventListener('abort', wake)
+          runListeners.delete(wake)
+          resolve()
+        }
+        runListeners.add(wake)
+        signal.addEventListener('abort', wake, { once: true })
+        if (signal.aborted || [...observations].some(([id, value]) => emitted.get(id) !== value)) wake()
+      })
+    }
+  }
   return {
     async call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal) {
       signal?.throwIfAborted()
@@ -115,26 +168,31 @@ export function makeCpaConnection() {
         return ok({ writable: false, hasDocument: false, namespaces: [] })
       }
       if (endpoint === 'session/list') {
+        await verifyOwner()
         const sessions = await cpaWorkbenchApi.listSessions()
         signal?.throwIfAborted()
-        return ok({
-          items: sessions.map(session => {
+        const inList = !initialSession || sessions.some(session => session.session_id === initialSession)
+        const visible = sessions.map(session => {
             remember(sessionKey(session.session_id))
             const updatedAt = Date.parse(session.updated_at ?? session.created_at ?? '')
             return {
               sessionId: session.session_id,
               updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
               blank: session.message_count === 0 && !session.title,
-              running: false,
+              running: observations.get(session.session_id)?.running ?? false,
               agentAvailable: false,
               ...(session.title ? {
                 projections: { kind: 'cached', asOfSeq: -1, values: { title: session.title } },
               } : {}),
             }
-          }),
-        })
+          })
+        return ok({ items: inList ? visible : [
+          ...visible,
+          { sessionId: initialSession, updatedAt: 0, blank: false, running: false, agentAvailable: false },
+        ] })
       }
       if (endpoint === 'session/create') {
+        await verifyOwner()
         const options = request(args[0])
         if (options.cwd !== undefined || options.workspaceId !== undefined || options.agentPreset !== undefined) {
           return denied('星途会话不使用本机目录或额外的智能体预设。')
@@ -188,11 +246,13 @@ export function makeCpaConnection() {
             Array.isArray(payload.args) || Object.keys(payload.args).length !== 0) {
           throw new Error('原版工作台连接请求格式不正确。')
         }
-        await currentAccount()
+        await verifyOwner()
         signal.throwIfAborted()
         // Handshake and display metadata for an in-process browser carrier;
         // there is no underlying filesystem root or outbound WebSocket.
         yield { type: 'ready', clientId: crypto.randomUUID(), host: { home: '/__cpa__' } }
+        yield* forwardPublicRunStatus(signal)
+        return
       } else if (endpoint === 'remoteAccess/follow') {
         yield* access(signal)
         return
