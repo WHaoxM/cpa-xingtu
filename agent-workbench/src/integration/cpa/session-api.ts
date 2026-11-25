@@ -1,0 +1,177 @@
+import type {
+  AgentHistoryMessage,
+  AgentSessionCreateData,
+  AgentSessionListItem,
+} from '../../../../src/api/agent'
+import { httpGet, httpPost } from '../../../../src/api/adapters/httpAdapter'
+import {
+  answerRunInteraction,
+  controlAgentRun,
+  readConversationInputs,
+  readRunInteractions,
+  readTaskRun,
+  submitConversationInput,
+  subscribeConversationEvents,
+  type ConversationInputBody,
+  type InteractionAnswer,
+} from '../../../../src/api/agentTask'
+import { getAgentFileEvents, uploadAgentFile } from '../../../../src/api/agentMedia'
+import { getApiMode } from '../../../../src/api/config'
+import type { ApiEnvelope } from '../../../../src/api/types'
+import { toWorkbenchEvent, type WorkbenchEvent } from './public-events'
+
+type CareerAnalysis = {
+  analysis_id: string
+  role: string
+  region: string
+  question: string
+  status: 'generating' | 'completed' | 'partial' | 'incomplete'
+  result: {
+    analysis: string
+    sources: { title: string; url: string | null; published_at?: string | null }[]
+  } | null
+}
+
+function requireHttp() {
+  if (getApiMode() !== 'http') throw new Error('Harness 工作台需要已认证的星途后端，不能用演示会话代替。')
+}
+
+function readData<T>(reply: ApiEnvelope<T>): T {
+  if (!reply.success || reply.data == null) throw new Error(reply.error || '服务未返回有效记录。')
+  return reply.data
+}
+
+function requireId(value: string) {
+  if (!value.trim()) throw new Error('缺少会话、任务或附件标识。')
+  return encodeURIComponent(value)
+}
+
+function requireOperationKey(key: string) {
+  if (!key.trim()) throw new Error('缺少本次用户操作的幂等键。')
+  return key
+}
+
+/** Every request uses the site's existing authenticated/CSRF-aware adapter. */
+export const cpaWorkbenchApi = {
+  async listSessions(limit = 40) {
+    requireHttp()
+    const page = readData(await httpGet<{ sessions: AgentSessionListItem[] }>('/api/agent/sessions', { limit }))
+    return page.sessions.map(({ session_id, title, preview, status, created_at, updated_at, message_count }) => ({
+      session_id, title, preview, status, created_at, updated_at, message_count,
+    }))
+  },
+
+  async createSession() {
+    requireHttp()
+    const session = readData(await httpPost<AgentSessionCreateData>('/api/agent/session/create', {}))
+    requireId(session.session_id)
+    return session
+  },
+
+  async readSession(sessionId: string, limit = 50) {
+    requireHttp()
+    const sid = requireId(sessionId)
+    const [historyReply, inputsReply] = await Promise.all([
+      httpGet<{ messages: AgentHistoryMessage[] }>(`/api/agent/session/${sid}/history`, { limit }),
+      readConversationInputs(sessionId),
+    ])
+    const messages = readData(historyReply).messages
+      .filter(({ role }) => role === 'user' || role === 'assistant')
+      .map(({ id, message_id, turn_id, role, content, timestamp, created_at, outcome, parts, metadata }) => ({
+        id, message_id, turn_id, role, content, timestamp, created_at,
+        outcome: outcome ?? metadata?.outcome,
+        attachments: (parts ?? metadata?.parts_v1 ?? [])
+          .flatMap(part => part.type === 'attachment' && part.title ? [part.title] : []),
+      }))
+    // Keep snapshot identity and revision; terminal status is not inferred from the reply text.
+    return { messages, inputs: readData(inputsReply) }
+  },
+
+  async submit(sessionId: string, input: ConversationInputBody, userOperationKey: string) {
+    requireHttp()
+    requireId(sessionId)
+    // A retry uses the same immutable body and key. A reconnect never calls submit.
+    return readData(await submitConversationInput(sessionId, input, requireOperationKey(userOperationKey)))
+  },
+
+  async readRun(runId: string) {
+    requireHttp()
+    requireId(runId)
+    const run = readData(await readTaskRun(runId)).run
+    if (run.run_id !== runId) throw new Error('服务返回的任务与当前请求不一致。')
+    return run
+  },
+
+  async stop(runId: string, expectedRevision: number, userOperationKey: string) {
+    requireHttp()
+    requireId(runId)
+    return readData(await controlAgentRun(runId, {
+      intent: 'cancel', task_id: runId, expected_revision: expectedRevision,
+    }, requireOperationKey(userOperationKey)))
+  },
+
+  async readInteractions(runId: string) {
+    requireHttp()
+    requireId(runId)
+    return readData(await readRunInteractions(runId))
+  },
+
+  async answerInteraction(runId: string, answer: InteractionAnswer, userOperationKey: string) {
+    requireHttp()
+    requireId(runId)
+    return readData(await answerRunInteraction(runId, answer, requireOperationKey(userOperationKey)))
+  },
+
+  async upload(sessionId: string, file: File, expectedRevision: number) {
+    requireHttp()
+    requireId(sessionId)
+    const item = await uploadAgentFile(file, { sessionId, taskContextVersion: expectedRevision })
+    return { id: item.file_id, name: item.filename ?? file.name, status: item.status }
+  },
+
+  async readFileEvents(fileId: string, after: number) {
+    requireHttp()
+    requireId(fileId)
+    return getAgentFileEvents(fileId, after)
+  },
+
+  async readCareerAnalyses(sessionId: string) {
+    requireHttp()
+    const sid = requireId(sessionId)
+    return readData(await httpGet<{ items: CareerAnalysis[]; has_more: boolean }>(
+      `/api/career/market-analyses/by-session/${sid}`,
+    ))
+  },
+}
+
+export type FollowOptions = {
+  after: number
+  signal: AbortSignal
+  apply: (event: WorkbenchEvent) => Promise<void> | void
+  ready?: () => void
+}
+
+/**
+ * Follow a single CPA session and advance only after a frame is applied.
+ * The owner/session binding controls the abort signal and stores the last
+ * applied cursor; a gap requires read-back, not skipping to the new cursor.
+ */
+export async function followWorkbenchSession(sessionId: string, options: FollowOptions) {
+  requireHttp()
+  requireId(sessionId)
+  let cursor = options.after
+  if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('无效的会话事件游标。')
+  await subscribeConversationEvents(sessionId, cursor, options.signal, async (frame) => {
+    if (options.signal.aborted) return
+    if (!Number.isSafeInteger(frame.session_seq) || frame.session_seq < 1) {
+      throw new Error('会话事件游标格式不正确。')
+    }
+    if (frame.session_seq <= cursor) return
+    if (frame.session_seq !== cursor + 1) throw new Error('会话事件不连续，请从权威记录恢复后续接。')
+    await options.apply(toWorkbenchEvent(frame))
+    cursor = frame.session_seq
+  }, () => {
+    if (!options.signal.aborted) options.ready?.()
+  })
+  return cursor
+}
