@@ -63,6 +63,41 @@ export async function httpGet<T = unknown>(path: string, query?: Query): Promise
   return parse<T>(res)
 }
 
+/** Authenticated native SSE. Cursor is advanced by the consumer only after apply. */
+export async function httpSubscribe<T>(path:string, after:number, signal:AbortSignal,
+  apply:(value:T)=>Promise<void>|void, ready?:()=>void):Promise<void>{
+  const response=await fetchJson(buildUrl(path,{after_seq:after}),{
+    headers:{Accept:'text/event-stream'},signal,
+  })
+  if(!response.ok){await parse(response);throw new Error('会话订阅不可用')}
+  if(!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))
+    throw new Error('服务器没有返回会话事件流')
+  ready?.()
+  const reader=response.body.getReader(),decoder=new TextDecoder()
+  let buffer=''
+  try{
+    while(true){
+      const {done,value}=await reader.read()
+      if(done)return
+      buffer=(buffer+decoder.decode(value,{stream:true})).replace(/\r\n/g,'\n')
+      let boundary:number
+      while((boundary=buffer.indexOf('\n\n'))>=0){
+        const frame=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2)
+        if(frame.startsWith(':'))continue
+        const lines=frame.split('\n'),kind=lines.find(row=>row.startsWith('event:'))?.slice(6).trim()
+        const data=lines.filter(row=>row.startsWith('data:')).map(row=>row.slice(5).trimStart()).join('\n')
+        if(kind==='closed'){
+          const reason=data?JSON.parse(data)?.reason:''
+          throw new ApiError('会话订阅已关闭，请重新核对登录与连接状态',
+            reason==='authorization_changed'?401:reason==='session_changed'?409:503,{reason},'http')
+        }
+        if(kind==='conversation'&&data)await apply(JSON.parse(data) as T)
+      }
+      if(buffer.length>1024*1024)throw new Error('会话事件超过读取上限，已停止应用')
+    }
+  }finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
+}
+
 export async function httpSend<T = unknown>(
   method: 'POST' | 'PUT' | 'DELETE' | 'PATCH',
   path: string,

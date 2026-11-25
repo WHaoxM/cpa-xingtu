@@ -1,4 +1,8 @@
-import { httpGet, httpSend } from './adapters/httpAdapter'
+import { httpGet, httpSend, httpSubscribe } from './adapters/httpAdapter'
+export type ConversationEvent={session_seq:number;run_id:string;event:AgentRunEvent}
+export function subscribeConversationEvents(sessionId:string,after:number,signal:AbortSignal,apply:(value:ConversationEvent)=>Promise<void>,ready?:()=>void){
+  return httpSubscribe(`/api/agent/session/${encodeURIComponent(sessionId)}/events`,after,signal,apply,ready)
+}
 export type TaskReference = {file_id:string} | {uri:string} | {task_id:string}
 export type TaskResult = {
   agent:string; state:string; reply:string; exploration_id?:string;round_id?:string
@@ -13,7 +17,9 @@ export type TaskContext = {
   latest_result?:TaskResult
   refs?:({name:string;version:string;status:string}&Partial<{file_id:string;uri:string;task_id:string}>)[]
   composer_files?:{file_id:string;name:string;version:string;status:string}[]
-  turns?:{run_id:string;message:string;status:string;reply?:string;created_at:string;evidence_summary?:TaskResult['evidence_summary']}[]
+  inbox?:{input_id:string;message:string;attachment_names:string[];settings:UnifiedTurnOptions}[]
+  queue_paused?:boolean
+  turns?:{run_id:string;message:string;status:string;reply?:string;created_at:string;has_plan?:boolean;has_reasoning?:boolean;evidence_summary?:TaskResult['evidence_summary']}[]
 }
 export type AgentRunTaskPlan = {
   plan_version: number
@@ -108,9 +114,26 @@ const runPath=(id:string)=>`/api/agent/runs/${encodeURIComponent(id)}`
 export const readTaskContext = (id:string)=>httpGet<{task:TaskContext|null}>(`${session(id)}/context`)
 export const bindTaskResources = (id:string,refs:TaskReference[],expected_revision:number,key:string,purpose?:'composer')=>
  httpSend<TaskContext>('POST',`${session(id)}/handoffs`,{refs,expected_revision,...(purpose?{purpose}:{})},undefined,{'Idempotency-Key':key})
-export const submitTaskRun = (id:string,message:string,version:number,files:string[],key:string)=>
+export type UnifiedTurnOptions={conversation_profile:'unified-v1';plan_mode:boolean;capability_constraint?:string|null}
+export type RunInteraction={request_id:string;run_id:string;session_id:string;kind:'question'|'plan_review';
+ contract_revision:number;plan_version:number;plan_sha256:string|null;status:'pending'|'answered';
+ request:{prompt?:string;options?:string[];allow_free_text?:boolean;goal_summary?:string};answer:Record<string,unknown>|null}
+export type InteractionAnswer={request_id:string;contract_revision:number;plan_version:number;answer:Record<string,unknown>}
+export type ConversationInputReceipt={task:TaskContext;receipt?:{input_id:string;status:string;run_id?:string};run:AgentRunControlSnapshot|null;warning?:string|null}
+export type ConversationInputBody={message:string;attachment_ids:string[];expected_revision:number;settings:UnifiedTurnOptions}
+export type InboxMutation={action:'edit'|'remove'|'stop'|'continue';expected_revision:number;input_id?:string;message?:string}
+export const readConversationInputs=(id:string)=>httpGet<ConversationInputReceipt>(`${session(id)}/inputs`)
+export const submitConversationInput=(id:string,payload:ConversationInputBody,key:string)=>httpSend<ConversationInputReceipt>(
+ 'POST',`${session(id)}/inputs`,payload,undefined,{'Idempotency-Key':key})
+export const mutateConversationInbox=(id:string,payload:InboxMutation,key:string)=>httpSend<ConversationInputReceipt>(
+ 'PUT',`${session(id)}/inputs`,payload,undefined,{'Idempotency-Key':key})
+export const readRunInteractions=(run:string)=>httpGet<{interactions:RunInteraction[];run:AgentRunControlSnapshot}>(`${runPath(run)}/interactions`)
+export const answerRunInteraction=(run:string,payload:InteractionAnswer,key:string)=>httpSend<{
+ interactions:RunInteraction[];run:AgentRunControlSnapshot;receipt:RunInteraction
+}>('POST',`${runPath(run)}/interactions`,payload,undefined,{'Idempotency-Key':key})
+export const submitTaskRun = (id:string,message:string,version:number,files:string[],key:string,options?:UnifiedTurnOptions)=>
  httpSend<{run:TaskRun}>('POST','/api/agent/runs',{session_id:id,message,task_context_version:version,
-   attachment_ids:[],interaction_mode:'experts',expert_id:'task-coordinator',capability_id:'student-task'},undefined,{'Idempotency-Key':key})
+   attachment_ids:files,interaction_mode:'experts',expert_id:'task-coordinator',capability_id:'student-task',...options},undefined,{'Idempotency-Key':key})
 export const readTaskRun = (run:string)=>httpGet<{run:TaskRun}>(`/api/agent/runs/${encodeURIComponent(run)}`)
 export const readAgentRunPlan = (run:string,planVersion:number)=>
   httpGet<AgentRunTaskPlan>(`${runPath(run)}/plans/${encodeURIComponent(String(planVersion))}`)
