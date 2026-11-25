@@ -1,7 +1,8 @@
 import { createCareerDeliverablesFactory } from '../features/deliverables/career-panel'
 import { createExecutionFactory } from '../features/execution/run-panel'
 import type { makeCpaBridge } from '../integration/cpa/connection'
-import type { SlotContext } from '../integration/harness/slots'
+import type { ReactRuntime, SlotContext } from '../integration/harness/slots'
+import { reflectWorkbenchSelection } from './site-handoff'
 
 export const workbenchExtensionId = '@cpa/harness-workbench'
 
@@ -10,10 +11,24 @@ export function createWorkbenchFactory(ownerId: string, bridge: ReturnType<typeo
   const execution = createExecutionFactory(bridge)
   return (require: (id: string) => unknown) => {
     const panels = [career(require), execution(require)]
+    const { createElement: h } = require('react') as ReactRuntime
+    const { Button, IconChevronLeftOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives') as {
+      Button: unknown; IconChevronLeftOutlineRegular: unknown
+    }
     return {
-      inject: ['slots', 'sidebarRightTabs', 'sidebarRight'],
-      apply(ctx: SlotContext) {
+      inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiSession'],
+      apply(ctx: SlotContext & { uiSession: { adapter: { current: Parameters<typeof reflectWorkbenchSelection>[0] } } }) {
         for (const panel of panels) panel.apply(ctx)
+        ctx.effect(() => reflectWorkbenchSelection(ctx.uiSession.adapter.current, bridge.hasSession), 'CPA route selection')
+        const footer = 'sidebar.footer.action'
+        ctx.effect(() => ctx.slots.inject(footer, () => ctx.slots.register(
+          { name: footer, id: 'cpa-return-home' },
+          ({ wide }: { wide: boolean }) => h(Button, {
+            variant: 'ghost', size: 'sm', title: '返回星途首页', 'aria-label': '返回星途首页',
+            icon: h(IconChevronLeftOutlineRegular, { 'aria-hidden': true }),
+            onClick: () => window.top?.location.assign('/app/dashboard'),
+          }, wide ? '返回星途首页' : null),
+        )), 'CPA workbench return')
       },
     }
   }

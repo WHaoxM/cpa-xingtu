@@ -46,6 +46,7 @@ const activeTabKey = computed({
 })
 
 const isImmersiveRoute = computed(() => Boolean(route.meta.immersive))
+const immersiveRouteKey = computed(() => route.meta.retainWorkbenchDocument ? route.path : route.fullPath)
 
 const studentMobileTabs = [
   { path: '/app/dashboard', label: '首页', icon: ICONS.home },
@@ -251,7 +252,7 @@ onBeforeUnmount(() => {
         :tabindex="isStudent && route.path === '/app/dashboard' ? 0 : undefined"
         :aria-label="isStudent && route.path === '/app/dashboard' ? '学生首页内容' : undefined"
       >
-        <router-view :key="route.fullPath" v-slot="{ Component }">
+        <router-view :key="immersiveRouteKey" v-slot="{ Component }">
           <Transition :css="false" @enter="onImmersiveEnter" @leave="onImmersiveLeave">
             <component :is="Component" />
           </Transition>
@@ -273,7 +274,7 @@ onBeforeUnmount(() => {
       </RouterLink>
     </nav>
 
-    <TaskCompanionPanel v-if="isStudent&&taskCompanionEnabled" />
+    <TaskCompanionPanel v-if="isStudent&&taskCompanionEnabled&&!route.meta.retainWorkbenchDocument" />
     <!-- ===== 移动端抽屉 ===== -->
     <el-drawer v-if="!isImmersiveRoute" v-model="drawerOpen" direction="ltr" size="82%" :with-header="false" class="mobile-drawer">
       <div class="drawer">

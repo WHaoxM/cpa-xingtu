@@ -5,6 +5,7 @@ import { useUserStore } from '@/stores'
 import { ElMessage } from 'element-plus'
 import { UserRole } from '@/types'
 import { resolvePlatformRedirectUrl } from '@/utils/platformNavigation'
+import { workbenchLoginReturn } from '../../agent-workbench/src/app/site-handoff'
 
 const APP_NAME = '职导星图'
 const LANDING_PAGE_TITLE = '职导星图｜职业发展平台'
@@ -57,7 +58,8 @@ router.beforeEach(async (to, from, next) => {
 
   // 检查是否已登录
   if (!userStore.isLoggedIn) {
-    next('/login')
+    const workbenchReturn = to.meta.retainWorkbenchDocument && workbenchLoginReturn(to.fullPath)
+    next(workbenchReturn ? { name: 'login', query: { return_to: workbenchReturn } } : '/login')
     return
   }
 

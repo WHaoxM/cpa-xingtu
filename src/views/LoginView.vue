@@ -3,7 +3,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { ICONS } from '@/constants/icons'
 import { useUserStore } from '@/stores'
@@ -12,7 +12,9 @@ import { isMockMode } from '@/api/config'
 import { ApiError } from '@/api/types'
 import { gsap } from '@/plugins/gsap'
 import showcaseImage from '../../design/login-left-showcase-v1.webp'
+import { candidateMode, workbenchLoginReturn } from '../../agent-workbench/src/app/site-handoff'
 
+const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const mockMode = isMockMode()
@@ -100,7 +102,10 @@ async function handleSubmit(): Promise<void> {
     }
 
     ElMessage.success(registering.value ? '学生账号已创建并登录。' : '登录成功。')
-    await router.push('/app/dashboard')
+    const returnTo = import.meta.env.MODE === candidateMode && userStore.userRole === UserRole.STUDENT
+      ? workbenchLoginReturn(route.query.return_to) : undefined
+    if (returnTo) await router.replace(returnTo)
+    else await router.push('/app/dashboard')
   } catch (error) {
     ElMessage.error(submitErrorMessage(error))
   } finally {

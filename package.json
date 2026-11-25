@@ -8,6 +8,8 @@
     "dev:mock": "vite --mode demo --open",
     "dev:backend": "vite --mode backend-dev --host 127.0.0.1 --port 5174 --strictPort",
     "build:harness-workbench": "node agent-workbench/scripts/build-web.mjs",
+    "build:workbench-candidate": "npm run build:harness-workbench && vite build --mode harness-acceptance",
+    "preview:workbench-candidate": "vite preview --mode harness-acceptance --host 127.0.0.1 --port 4174 --strictPort",
     "build": "run-p type-check \"build-only {@}\" --",
     "build:demo": "vite build",
     "preview": "vite preview",

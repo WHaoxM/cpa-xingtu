@@ -97,7 +97,7 @@ const rows = browserPackages.map(path => {
 
 // Our extension factory lives in cpa-entry.js. The installer registers it
 // in the original parser queue before handing off to AppWebEntry.
-const extensionInputs = ['app/workbench-extension.ts', 'integration/harness/slots.ts']
+const extensionInputs = ['app/workbench-extension.ts', 'app/site-handoff.ts', 'integration/harness/slots.ts']
 for (const [dir, file] of featureStyles) {
   add(file, from(project, `src/${dir}/${file}`))
   extensionInputs.push(`${dir}/${file}`, `${dir}/${file.replace(/\.css$/, '.ts')}`)
@@ -106,7 +106,8 @@ rows.push({
   id: extensionId,
   url: 'cpa-entry.js',
   rev: shortHash(Buffer.concat(extensionInputs.map(path => from(project, `src/${path}`)))),
-  inject: ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-sidebar-right'],
+  inject: ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-sidebar-right',
+    '@deepseek-ai/dsh-client-ui-session', '@deepseek-ai/dsh-client-ui-sidebar'],
   external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],
 })
 const ids = new Set(rows.map(row => row.id))

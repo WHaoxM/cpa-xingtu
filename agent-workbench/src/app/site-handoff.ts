@@ -1,0 +1,48 @@
+export const candidateMode = 'harness-acceptance'
+export const workbenchRoute = '/app/student/ai-assistant'
+export const workbenchDocument = '/harness-workbench/'
+const selectionKind = 'cpa:harness-session:v1'
+const sessionPattern = /^session_[A-Za-z\d_-]{1,96}$/
+
+export function validSessionId(value: unknown): value is string {
+  return typeof value === 'string' && sessionPattern.test(value)
+}
+
+/** A login return can only target the one protected workbench route. */
+export function workbenchLoginReturn(value: unknown) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.length > 4096) return undefined
+  try {
+    const origin = 'https://workbench.invalid'
+    const url = new URL(value, origin)
+    if (url.origin !== origin || url.pathname !== workbenchRoute) return undefined
+    return url.pathname + url.search + url.hash
+  } catch {
+    return undefined
+  }
+}
+
+export function workbenchSelection(data: unknown) {
+  if (!data || typeof data !== 'object' || !('kind' in data) || data.kind !== selectionKind ||
+      !('sessionId' in data) || !validSessionId(data.sessionId)) return undefined
+  return data.sessionId
+}
+
+type CurrentSession = {
+  getSnapshot(): { key?: string | null }
+  subscribe(listener: () => void): () => void
+}
+
+/** Observe the real native selection, not URL guesses or localStorage writes. */
+export function reflectWorkbenchSelection(source: CurrentSession, isOwned: (id: string) => boolean) {
+  if (window.parent === window) return () => {}
+  let sent: string | undefined
+  const sync = () => {
+    const id = source.getSnapshot().key
+    if (!validSessionId(id) || id === sent || !isOwned(id)) return
+    window.parent.postMessage({ kind: selectionKind, sessionId: id }, location.origin)
+    sent = id
+  }
+  const off = source.subscribe(sync)
+  sync()
+  return off
+}

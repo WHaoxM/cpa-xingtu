@@ -312,6 +312,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
 
   return {
     rpc, fileUpload: { fetch: upload.fetch }, verifyOwner, watchRun,
+    hasSession: (sessionId: string) => owned.has(sessionId),
     runStatus: (sessionId: string) => observations.get(sessionId)?.status,
     progressFor: (sessionId: string, runId: string) => {
       const progress = progressBySession.get(sessionId)
