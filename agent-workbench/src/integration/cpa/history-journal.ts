@@ -1,4 +1,5 @@
 import { cpaWorkbenchApi, followWorkbenchSession } from './session-api'
+import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
 import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
 
 type History = Awaited<ReturnType<typeof cpaWorkbenchApi.readHistory>>
@@ -52,19 +53,35 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
       rows.push(record(seq++, time, 'user/message', {
         ...content, source: { kind: 'user', ...(rpcId ? { rpcId } : {}) },
       }, true))
+      // Stable three-entry group for every user message, including backward
+      // pages. Only a CPA-admitted input owns an otherwise empty live Step;
+      // the following canonical assistant message still owns its own group.
+      rows.push(runId ? record(seq++, time, 'step/start', { turn, step: 1 })
+        : record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
     } else {
       rows.push(record(seq++, time, 'step/start', { turn, step: 1 }))
       rows.push(record(seq++, time, 'assistant/message', {
         turn, step: 1, message: { ...content, source: { kind: 'plugin', plugin: 'cpa-public-history' } }, stream: [],
       }, true))
       rows.push(record(seq++, time, 'step/end', { turn, step: 1 }))
+      rows.push(record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
     }
-    rows.push(record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
     return { ordinal: turn - 1, id: message.messageId, rows }
   })
 }
 
 type Group = ReturnType<typeof makeRecords>[number]
+
+function previewAnchor(snapshot: ConversationInputReceipt, tail: Group | undefined): PreviewAnchor | undefined {
+  const run = snapshot.run
+  const entry = tail && last(tail.rows)
+  if (!run || run.run_id !== snapshot.task?.active_run_id || run.cancel_requested || run.pause_requested ||
+      !run.current_contract_revision || !Number.isSafeInteger(run.current_contract_revision) ||
+      !canPreviewStatus(run.status) || !tail || !entry || RUN_USER_ID.exec(tail.id)?.[1] !== run.run_id) return
+  const seq = 'last_event_seq' in run ? run.last_event_seq : undefined
+  if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) return
+  return { runId: run.run_id, contract: run.current_contract_revision, turn: tail.ordinal + 1, sequence: entry.event.seq, runEventSeq: seq }
+}
 type ComposerBinding = { ids: string[]; revision: number }
 type Pending = {
   key: string
@@ -100,8 +117,10 @@ export function createHistoryJournal(
 ) {
   const submitted = new Map<string, Map<string, Pending>>()
   const listeners = new Map<string, Set<() => void>>()
+  const refreshGeneration = new Map<string, number>()
 
-  function wake(sessionId: string) {
+  function wake(sessionId: string, readBack = true) {
+    if (readBack) refreshGeneration.set(sessionId, (refreshGeneration.get(sessionId) ?? 0) + 1)
     listeners.get(sessionId)?.forEach(listener => listener())
   }
 
@@ -229,7 +248,7 @@ export function createHistoryJournal(
     }
   }
 
-  async function* follow(sessionId: string, request: { maxMessages?: unknown }, signal: AbortSignal) {
+  async function* follow(sessionId: string, request: { maxMessages?: unknown; assistantStream?: unknown }, signal: AbortSignal) {
     signal.throwIfAborted()
     let history = await cpaWorkbenchApi.readHistory(sessionId)
     await reconcileReceipts(sessionId, history, signal)
@@ -252,7 +271,12 @@ export function createHistoryJournal(
       },
       assistantStream: { revision: 0 },
     }
-    let active = !!inputs.task?.active_run_id
+    let state = inputs
+    let generation = refreshGeneration.get(sessionId) ?? 0
+    const nextReadDelay = () => state.task?.active_run_id ? 1700 : 7800
+    let nextRead = performance.now() + nextReadDelay()
+    const preview = request.assistantStream === true ? createAssistantPreview() : undefined
+    preview?.anchor(previewAnchor(state, tail))
     const feed = new AbortController()
     const cancelFeed = () => feed.abort()
     signal.addEventListener('abort', cancelFeed, { once: true })
@@ -265,22 +289,25 @@ export function createHistoryJournal(
             after: cursor, signal: feed.signal,
             apply(event) {
               cursor = event.cursor
+              const before = preview?.stamp()
+              preview?.ingest(event)
               if (event.visible?.kind === 'progress') {
                 progress(sessionId, event.runId, event.cursor, event.visible.text)
               }
-              // A worker event is a nudge to read the actual history/run,
-              // not an authorization to publish an uncommitted reply.
               if (event.visible?.kind !== 'answer') wake(sessionId)
+              else if (before !== preview?.stamp()) wake(sessionId, false)
             },
           })
         } catch (error) {
           if (feed.signal.aborted) return
+          preview?.clear()
           if (error && typeof error === 'object' && 'status' in error &&
               [401, 403, 409].includes(Number(error.status))) {
             fatal = error
             wake(sessionId)
             return
           }
+          wake(sessionId, false)
           await sleep(feed.signal, 1600)
         }
       }
@@ -290,33 +317,55 @@ export function createHistoryJournal(
     // events delivered between the read and a newly waiting observer.
     try {
       while (!signal.aborted) {
-        await waitForUpdates(sessionId, signal, active ? 1700 : 7800)
-        if (signal.aborted) return
         if (fatal) throw fatal
-        const [fresh, snapshot] = await Promise.all([
-          cpaWorkbenchApi.readHistory(sessionId), cpaWorkbenchApi.readInputs(sessionId),
-        ])
-        signal.throwIfAborted()
-        observe(sessionId, snapshot)
-        active = !!snapshot.task?.active_run_id
-        if (fresh.window.end === history.window.end &&
-            last(fresh.messages)?.messageId === last(history.messages)?.messageId) continue
-        await reconcileReceipts(sessionId, fresh, signal)
-        const next = makeRecords(fresh, runId => admitted(sessionId, runId))
-        if (tail && !next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id)) {
-          throw new Error('历史窗口已改变，无法沿旧序号继续。请重新打开该会话。')
-        }
-        for (const group of next) {
-          if (group.ordinal <= (tail?.ordinal ?? -1)) continue
-          for (const entry of group.rows) {
-            if (entry.event.seq !== watermark + 1) throw new Error('星途会话消息序号不连续，需要重新读取。')
-            watermark = entry.event.seq
-            yield entry
+        if (generation !== (refreshGeneration.get(sessionId) ?? 0) || performance.now() >= nextRead) {
+          generation = refreshGeneration.get(sessionId) ?? 0
+          const [fresh, snapshot] = await Promise.all([
+            cpaWorkbenchApi.readHistory(sessionId), cpaWorkbenchApi.readInputs(sessionId),
+          ])
+          signal.throwIfAborted()
+          if (fatal) throw fatal
+          state = snapshot
+          observe(sessionId, snapshot)
+          nextRead = performance.now() + nextReadDelay()
+          if (fresh.window.end !== history.window.end ||
+              last(fresh.messages)?.messageId !== last(history.messages)?.messageId) {
+            await reconcileReceipts(sessionId, fresh, signal)
+            signal.throwIfAborted()
+            if (fatal) throw fatal
+            const next = makeRecords(fresh, runId => admitted(sessionId, runId))
+            if (tail && !next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id)) {
+              throw new Error('历史窗口已改变，无法沿旧序号继续。请重新打开该会话。')
+            }
+            // Once authoritative history advances, retire the provisional
+            // node before the new durable rows. Do not promote its text.
+            preview?.anchor(undefined)
+            if (preview) yield* [...preview.flush()]
+            for (const group of next) {
+              if (group.ordinal <= (tail?.ordinal ?? -1)) continue
+              for (const entry of group.rows) {
+                if (entry.event.seq !== watermark + 1) throw new Error('星途会话消息序号不连续，需要重新读取。')
+                watermark = entry.event.seq
+                yield entry
+              }
+              tail = group
+            }
+            history = fresh
           }
-          tail = group
+          preview?.anchor(previewAnchor(state, tail))
         }
-        history = fresh
+        const previewStamp = preview?.stamp()
+        if (preview) yield* [...preview.flush()]
+        // Don't lose notifications that arrive while the downstream consumes
+        // a yielded frame or the serialized history read is in flight.
+        if (fatal || preview?.stamp() !== previewStamp ||
+            generation !== (refreshGeneration.get(sessionId) ?? 0)) continue
+        await waitForUpdates(sessionId, signal, Math.max(0, nextRead - performance.now()))
       }
+    } catch (error) {
+      preview?.clear()
+      if (preview && !signal.aborted) yield* [...preview.flush()]
+      throw error
     } finally {
       signal.removeEventListener('abort', cancelFeed)
       feed.abort()

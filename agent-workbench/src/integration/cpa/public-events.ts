@@ -9,6 +9,7 @@ export type WorkbenchEvent = {
   runId: string
   runSequence: number
   status: string
+  time: number
   visible:
     | { kind: 'progress'; text: string }
     | { kind: 'answer'; attempt: string; contractRevision?: number; frames: AnswerFrame[] }
@@ -59,6 +60,7 @@ export function toWorkbenchEvent(frame: ConversationEvent): WorkbenchEvent {
     runId: frame.run_id,
     runSequence: event.event_seq,
     status: event.run_status,
+    time: Date.parse(event.occurred_at),
     visible,
   }
 }
