@@ -278,5 +278,17 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
       await untilAborted(signal)
     },
   }
-  return { rpc, fileUpload: { fetch: upload.fetch } }
+  function watchRun(sessionId: string, invalidate: () => void) {
+    let previous = observations.get(sessionId)
+    const onChange = () => {
+      const next = observations.get(sessionId)
+      if (previous === next) return
+      previous = next
+      invalidate()
+    }
+    runListeners.add(onChange)
+    return () => { runListeners.delete(onChange) }
+  }
+
+  return { rpc, fileUpload: { fetch: upload.fetch }, verifyOwner, watchRun }
 }

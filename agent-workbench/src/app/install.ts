@@ -1,5 +1,6 @@
 import { currentAccount } from '../../../src/api/auth'
 import { UserRole } from '../../../src/types/user'
+import { careerDeliverablesId, createCareerDeliverablesFactory } from '../features/deliverables/career-panel'
 import { makeCpaBridge } from '../integration/cpa/connection'
 import { cpaWorkbenchApi } from '../integration/cpa/session-api'
 
@@ -11,6 +12,10 @@ type WorkbenchWindow = Window & {
     loadBundle: (url: string) => Promise<void>
   }
   __DSH_FILE_UPLOAD__?: ReturnType<typeof makeCpaBridge>['fileUpload']
+  __ModuleLoader__?: {
+    mode: 'queue' | 'live'
+    load(entry: { id: string; factory: ReturnType<typeof createCareerDeliverablesFactory> }): void
+  }
 }
 
 function createStaticBundleLoader(entries: BootRow[]) {
@@ -18,6 +23,7 @@ function createStaticBundleLoader(entries: BootRow[]) {
   const advertised = new Map<string, string>()
   const prefixes: string[] = []
   for (const { id, url } of entries) {
+    if (id === careerDeliverablesId && url === 'cpa-entry.js') continue // already queued; not a classic script
     if (!/^@deepseek-ai\/dsh-[a-z\d-]+$/.test(id)) throw new Error('原版工作台的插件身份无效。')
     const path = `plugins/${id}/client.js`
     advertised.set(new URL(url, local).href, path)
@@ -65,6 +71,10 @@ async function start() {
   const app = window as WorkbenchWindow
   const graph = app.__DSH_BOOT__
   if (!graph?.entries.length) throw new Error('缺少锁定版本的工作台启动清单。')
+  if (!graph.entries.some(row => row.id === careerDeliverablesId && row.url === 'cpa-entry.js') ||
+      app.__ModuleLoader__?.mode !== 'queue') {
+    throw new Error('缺少原版插件注册器或星途职业成果入口。')
+  }
   if (app.__DSH_TRANSPORT__ !== undefined || app.__DSH_FILE_UPLOAD__ !== undefined) {
     throw new Error('工作台传输已重复初始化。')
   }
@@ -74,6 +84,10 @@ async function start() {
     loadBundle: createStaticBundleLoader(graph.entries),
   }
   app.__DSH_FILE_UPLOAD__ = bridge.fileUpload
+  app.__ModuleLoader__.load({
+    id: careerDeliverablesId,
+    factory: createCareerDeliverablesFactory({ ownerId: account.id, verifyOwner: bridge.verifyOwner, watchRun: bridge.watchRun }),
+  })
   const path = document.querySelector<HTMLScriptElement>('script[data-shell]')?.dataset.shell
   if (!path || !/^\.\/assets\/[a-zA-Z\d_.-]+\.js$/.test(path)) throw new Error('缺少原版工作台入口。')
   await import(/* @vite-ignore */ new URL(path, document.baseURI).href)

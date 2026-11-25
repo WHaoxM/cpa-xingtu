@@ -16,6 +16,9 @@ const { parseDshClient, parseBootManifest, stripClientSuffix } = await import(
   upstream('packages/client/modules/src/client/manifest.ts')
 )
 const { PLATFORM_MODULES } = await import(upstream('packages/client/web/src/platform.ts'))
+const careerId = '@cpa/harness-career-deliverables'
+const careerStyle = 'career-panel.css'
+const careerDir = join(project, 'src/features/deliverables')
 const bootstrap = '@deepseek-ai/dsh-client-modules'
 const dist = join(project, 'dist')
 const original = join(source.dir, 'apps/web/dist')
@@ -90,6 +93,17 @@ const rows = browserPackages.map(path => {
   }
 })
 
+// Our extension factory lives in cpa-entry.js. The installer registers it
+// in the original parser queue before handing off to AppWebEntry.
+const careerCss = from(careerDir, careerStyle)
+add(careerStyle, careerCss)
+rows.push({
+  id: careerId,
+  url: 'cpa-entry.js',
+  rev: shortHash(Buffer.concat([from(careerDir, 'career-panel.ts'), careerCss])),
+  inject: ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-sidebar-right'],
+  external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],
+})
 const ids = new Set(rows.map(row => row.id))
 for (const row of rows) {
   for (const dep of row.inject ?? []) {
@@ -104,7 +118,7 @@ for (const row of rows) {
 const entries = orderByModuleGraph(rows)
 const batches = entries.map(({ id, rev }) => ({
   phase: id === bootstrap ? 'bootstrap' : 'application',
-  url: scriptFile(id),
+  url: id === careerId ? 'cpa-entry.js' : scriptFile(id),
   rev,
   entries: [id],
 }))
@@ -143,6 +157,7 @@ const index = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>星途 · Agent 工作台</title>
 ${originalLinks.join('\n')}
+<link rel="stylesheet" href="./${careerStyle}">
 <script src="./boot.js"></script>
 <script src="./${scriptFile(bootstrap)}"></script>
 <script type="module" src="./cpa-entry.js" data-shell="${shellModule}"></script>
@@ -186,4 +201,4 @@ await build({
     },
   }],
 })
-console.log(`Prepared the CPA-owned Harness Web document: ${entries.length} original browser plugins · ${source.commit}`)
+console.log(`Prepared the CPA-owned Harness Web document: ${browserPackages.length} original browser plugins + 1 CPA extension · ${source.commit}`)

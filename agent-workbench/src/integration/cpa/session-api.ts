@@ -3,7 +3,7 @@ import type {
   AgentSessionCreateData,
   AgentSessionListItem,
 } from '../../../../src/api/agent'
-import { httpGet, httpPost } from '../../../../src/api/adapters/httpAdapter'
+import { httpGet, httpPost, httpSend } from '../../../../src/api/adapters/httpAdapter'
 import {
   answerRunInteraction,
   bindTaskResources,
@@ -22,17 +22,20 @@ import { getApiMode } from '../../../../src/api/config'
 import type { ApiEnvelope } from '../../../../src/api/types'
 import { toWorkbenchEvent, type WorkbenchEvent } from './public-events'
 
-type CareerAnalysis = {
+export type CareerAnalysis = {
   analysis_id: string
   role: string
   region: string
   question: string
   status: 'generating' | 'completed' | 'partial' | 'incomplete'
+  retryable: boolean
   result: {
     analysis: string
-    sources: { title: string; url: string | null; published_at?: string | null }[]
+    sources: { title: string | null; url: string | null; published_at?: string | null }[]
   } | null
 }
+
+export type CareerAnalysisPage = { items: CareerAnalysis[]; has_more: boolean }
 
 type HistoryWindow = {
   start: number
@@ -191,8 +194,18 @@ export const cpaWorkbenchApi = {
   async readCareerAnalyses(sessionId: string) {
     requireHttp()
     const sid = requireId(sessionId)
-    return readData(await httpGet<{ items: CareerAnalysis[]; has_more: boolean }>(
+    return readData(await httpGet<CareerAnalysisPage>(
       `/api/career/market-analyses/by-session/${sid}`,
+    ))
+  },
+
+  async retryCareerAnalysis(sessionId: string, analysisId: string, key: string) {
+    requireHttp()
+    requireId(sessionId)
+    const aid = requireId(analysisId)
+    return readData(await httpSend<CareerAnalysisPage>(
+      'POST', `/api/career/market-analyses/${aid}/retry`, { session_id: sessionId }, undefined,
+      { 'Idempotency-Key': requireOperationKey(key) },
     ))
   },
 }

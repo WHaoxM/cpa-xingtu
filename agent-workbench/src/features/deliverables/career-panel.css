@@ -1,0 +1,43 @@
+.cpa-career-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.cpa-career-panel-heading,
+.cpa-career-entry-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.cpa-career-panel :where(h2, h3, h4, p) { margin: 0; }
+.cpa-career-panel h2 { font-size: 16px; }
+.cpa-career-panel :where(h3, h4) { font-size: inherit; }
+
+.cpa-career-entry {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.cpa-career-entry button { justify-self: start; }
+.cpa-career-entry details > :not(summary) { margin-block-start: 8px; }
+.cpa-career-entry summary { cursor: pointer; }
+.cpa-career-answer { white-space: pre-wrap; }
+.cpa-career-state,
+.cpa-career-muted { color: var(--dsw-alias-label-secondary); }
+.cpa-career-state { font-size: 12px; }
+.cpa-career-entry a { color: inherit; text-decoration: underline; }
