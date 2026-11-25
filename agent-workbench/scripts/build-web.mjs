@@ -16,9 +16,11 @@ const { parseDshClient, parseBootManifest, stripClientSuffix } = await import(
   upstream('packages/client/modules/src/client/manifest.ts')
 )
 const { PLATFORM_MODULES } = await import(upstream('packages/client/web/src/platform.ts'))
-const careerId = '@cpa/harness-career-deliverables'
-const careerStyle = 'career-panel.css'
-const careerDir = join(project, 'src/features/deliverables')
+const extensionId = '@cpa/harness-workbench'
+const featureStyles = [
+  ['features/deliverables', 'career-panel.css'],
+  ['features/execution', 'run-panel.css'],
+]
 const bootstrap = '@deepseek-ai/dsh-client-modules'
 const dist = join(project, 'dist')
 const original = join(source.dir, 'apps/web/dist')
@@ -95,12 +97,15 @@ const rows = browserPackages.map(path => {
 
 // Our extension factory lives in cpa-entry.js. The installer registers it
 // in the original parser queue before handing off to AppWebEntry.
-const careerCss = from(careerDir, careerStyle)
-add(careerStyle, careerCss)
+const extensionInputs = ['app/workbench-extension.ts', 'integration/harness/slots.ts']
+for (const [dir, file] of featureStyles) {
+  add(file, from(project, `src/${dir}/${file}`))
+  extensionInputs.push(`${dir}/${file}`, `${dir}/${file.replace(/\.css$/, '.ts')}`)
+}
 rows.push({
-  id: careerId,
+  id: extensionId,
   url: 'cpa-entry.js',
-  rev: shortHash(Buffer.concat([from(careerDir, 'career-panel.ts'), careerCss])),
+  rev: shortHash(Buffer.concat(extensionInputs.map(path => from(project, `src/${path}`)))),
   inject: ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-sidebar-right'],
   external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],
 })
@@ -118,7 +123,7 @@ for (const row of rows) {
 const entries = orderByModuleGraph(rows)
 const batches = entries.map(({ id, rev }) => ({
   phase: id === bootstrap ? 'bootstrap' : 'application',
-  url: id === careerId ? 'cpa-entry.js' : scriptFile(id),
+  url: id === extensionId ? 'cpa-entry.js' : scriptFile(id),
   rev,
   entries: [id],
 }))
@@ -157,7 +162,7 @@ const index = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>星途 · Agent 工作台</title>
 ${originalLinks.join('\n')}
-<link rel="stylesheet" href="./${careerStyle}">
+${featureStyles.map(([, file]) => `<link rel="stylesheet" href="./${file}">`).join('\n')}
 <script src="./boot.js"></script>
 <script src="./${scriptFile(bootstrap)}"></script>
 <script type="module" src="./cpa-entry.js" data-shell="${shellModule}"></script>

@@ -1,0 +1,50 @@
+.cpa-run-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.cpa-run-actions,
+.cpa-run-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cpa-run-panel > header { justify-content: space-between; }
+.cpa-run-panel :where(h2, h3, p, ol) { margin: 0; }
+.cpa-run-panel h2 { font-size: 16px; }
+.cpa-run-panel h3 { font-size: inherit; }
+.cpa-run-panel ol { padding-inline-start: 20px; }
+.cpa-run-secondary { color: var(--dsw-alias-label-secondary); }
+.cpa-run-setting { border-top: 1px solid var(--dsw-alias-border-l3); padding-block-start: 12px; }
+
+.cpa-run-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.cpa-run-card textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  color: inherit;
+  background: inherit;
+  font: inherit;
+}

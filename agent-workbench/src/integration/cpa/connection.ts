@@ -1,5 +1,6 @@
 import { currentAccount } from '../../../../src/api/auth'
 import { createAttachmentUpload } from './attachment-upload'
+import { controlsFor } from './execution'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
 import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
@@ -72,9 +73,12 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
     if ((await currentAccount()).id !== ownerId) throw new Error('星途登录账号已改变，请刷新工作台。')
   }
   const upload = createAttachmentUpload(verifyOwner)
-  type PublicRun = { running: boolean; activeId?: string; error?: string }
+  type PublicRun = { running: boolean; activeId?: string; status?: string; version?: number; plan?: number; error?: string }
   const observations = new Map<string, PublicRun>()
   const runListeners = new Set<() => void>()
+  const progressBySession = new Map<string, { runId: string; cursor: number; message: string }>()
+  const progressListeners = new Map<string, Set<() => void>>()
+  const planReviewSessions = new Set<string>()
   const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt) => {
     const before = observations.get(session)
     const activeId = snapshot.task?.active_run_id || undefined
@@ -87,10 +91,22 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
       : result === 'partial' ? '星途任务仅部分完成。'
       : result === 'needs_reconciliation' ? '星途任务需要核对状态，暂勿重复发送。'
       : !activeId ? before?.error : undefined
-    const next = { running, activeId, error }
-    if (before?.running === running && before.activeId === activeId && before.error === error) return
+    const version = snapshot.run?.current_contract_revision
+    const plan = snapshot.run?.current_plan_version
+    const next = { running, activeId, error, status, version, plan }
+    if (before?.running === running && before.activeId === activeId && before.error === error &&
+        before.status === status && before.version === version && before.plan === plan) return
     observations.set(session, next)
+    if ((!running || before?.activeId !== activeId || before?.version !== version) && progressBySession.delete(session)) {
+      progressListeners.get(session)?.forEach(listener => listener())
+    }
     runListeners.forEach(wake => wake())
+  }, (session, runId, cursor, message) => {
+    const observed = observations.get(session)
+    if (!observed?.running || observed.activeId !== runId) return
+    if ((progressBySession.get(session)?.cursor ?? 0) >= cursor) return
+    progressBySession.set(session, { runId, cursor, message })
+    progressListeners.get(session)?.forEach(listener => listener())
   })
   if (initialSession) sessionKey(initialSession)
   const owned = new Set<string>()
@@ -218,14 +234,18 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
         const body = promptContent(options.content)
         await verifyOwner()
         upload.assertReady(sessionId, body.files)
-        await journal.submit(sessionId, options.requestId, body.message, body.files, options.mode, signal)
+        await journal.submit(sessionId, options.requestId, body.message, body.files, options.mode,
+          planReviewSessions.has(sessionId), signal)
         return ok({ accepted: true })
       }
       if (endpoint === 'session/cancel') {
         const sessionId = sessionKey(request(args[0]).sessionId)
+        await verifyOwner()
         const state = await cpaWorkbenchApi.readInputs(sessionId)
         const run = state.run
-        if (!run || run.run_id !== state.task?.active_run_id) return denied('当前没有可停止的任务。')
+        if (!run || run.run_id !== state.task?.active_run_id || !controlsFor(run).stop) {
+          return denied('当前没有可停止的任务。')
+        }
         signal?.throwIfAborted()
         await cpaWorkbenchApi.stop(run.run_id, run.current_contract_revision,
           `harness-cancel-${run.run_id}-${run.current_contract_revision}`)
@@ -290,5 +310,26 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
     return () => { runListeners.delete(onChange) }
   }
 
-  return { rpc, fileUpload: { fetch: upload.fetch }, verifyOwner, watchRun }
+  return {
+    rpc, fileUpload: { fetch: upload.fetch }, verifyOwner, watchRun,
+    runStatus: (sessionId: string) => observations.get(sessionId)?.status,
+    progressFor: (sessionId: string, runId: string) => {
+      const progress = progressBySession.get(sessionId)
+      return progress?.runId === runId ? progress.message : undefined
+    },
+    watchProgress(sessionId: string, listener: () => void) {
+      const listeners = progressListeners.get(sessionId) ?? new Set<() => void>()
+      progressListeners.set(sessionId, listeners)
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (!listeners.size) progressListeners.delete(sessionId)
+      }
+    },
+    planReviewEnabled: (sessionId: string) => planReviewSessions.has(sessionId),
+    setPlanReview(sessionId: string, enabled: boolean) {
+      if (enabled) planReviewSessions.add(sessionKey(sessionId))
+      else planReviewSessions.delete(sessionKey(sessionId))
+    },
+  }
 }

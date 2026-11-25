@@ -96,6 +96,7 @@ function sleep(signal: AbortSignal, ms: number) {
 
 export function createHistoryJournal(
   observe: (sessionId: string, value: ConversationInputReceipt) => void,
+  progress: (sessionId: string, runId: string, cursor: number, message: string) => void,
 ) {
   const submitted = new Map<string, Map<string, Pending>>()
   const listeners = new Map<string, Set<() => void>>()
@@ -140,7 +141,7 @@ export function createHistoryJournal(
     }
   }
 
-  async function submit(sessionId: string, key: string, message: string, fileIds: string[], mode: string, signal?: AbortSignal) {
+  async function submit(sessionId: string, key: string, message: string, fileIds: string[], mode: string, planMode: boolean, signal?: AbortSignal) {
     const requests = submitted.get(sessionId) ?? new Map<string, Pending>()
     submitted.set(sessionId, requests)
     const existing = requests.get(key)
@@ -151,14 +152,14 @@ export function createHistoryJournal(
     if (existing?.inputId) return
     signal?.throwIfAborted()
     const snapshot = existing ? undefined : await cpaWorkbenchApi.readInputs(sessionId)
-    if (!existing && requests.has(key)) return submit(sessionId, key, message, fileIds, mode, signal)
+    if (!existing && requests.has(key)) return submit(sessionId, key, message, fileIds, mode, planMode, signal)
     if (!existing && !Number.isSafeInteger(snapshot?.task?.revision)) throw new Error('未能确认会话版本，未发送。')
     if (!existing && mode === 'steer' && snapshot?.task?.active_run_id) {
       throw new Error('星途当前运行不支持立即改向；请选择排队或先停止任务。')
     }
     const input = existing?.input ?? {
       message, attachment_ids: fileIds, expected_revision: snapshot!.task.revision,
-      settings: { conversation_profile: 'unified-v1' as const, plan_mode: false },
+      settings: { conversation_profile: 'unified-v1' as const, plan_mode: planMode },
     }
     let binding: ComposerBinding | undefined
     if (!existing && fileIds.length) {
@@ -264,6 +265,9 @@ export function createHistoryJournal(
             after: cursor, signal: feed.signal,
             apply(event) {
               cursor = event.cursor
+              if (event.visible?.kind === 'progress') {
+                progress(sessionId, event.runId, event.cursor, event.visible.text)
+              }
               // A worker event is a nudge to read the actual history/run,
               // not an authorization to publish an uncommitted reply.
               if (event.visible?.kind !== 'answer') wake(sessionId)

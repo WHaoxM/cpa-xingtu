@@ -1,43 +1,9 @@
 import { cpaWorkbenchApi, type CareerAnalysis, type CareerAnalysisPage } from '../../integration/cpa/session-api'
+import { registerSessionTab, type ReactRuntime, type SessionSeat, type SlotContext, type TabActions, type TabSeat } from '../../integration/harness/slots'
 
-export const careerDeliverablesId = '@cpa/harness-career-deliverables'
+const careerDeliverablesId = 'cpa-career-deliverables'
 const tabKind = 'cpa-career-deliverables'
 const tabTitle = '职业成果'
-const sessionHeader = 'conversation.session.header.utilities'
-const tabBody = 'sidebar.right.pane.tab'
-
-// The original shell seeds these singletons for all client factories. This
-// narrow boundary deliberately does not install or bundle another React.
-type ReactRuntime = {
-  createElement(type: unknown, props: object | null, ...children: unknown[]): unknown
-  useState<T>(initial: T): [T, (set: T | ((old: T) => T)) => void]
-  useEffect(effect: () => void | (() => void), dependencies: readonly unknown[]): void
-}
-type SessionSeat = { sessionId?: string }
-type TabActions = { bindCommands(commands: { refresh(): void }): () => void }
-type TabSeat = SessionSeat & {
-  useTabInfo(): {
-    tab: {
-      visible: boolean
-      actions: TabActions
-    }
-  }
-}
-type SlotBody<P> = (props: P) => unknown
-type SlotContext = {
-  effect(register: () => () => void, name: string): void
-  slots: {
-    inject(slot: string, install: () => () => void): () => void
-    register<P>(descriptor: { name: string; id?: string; key?: string }, body: SlotBody<P>): () => void
-  }
-  sidebarRightTabs: {
-    register(definition: { id: string; kind: string; title(): string }): () => void
-  }
-  sidebarRight: {
-    mounted: { getSnapshot(): string | undefined }
-    openTab(kind: string): void
-  }
-}
 
 type Boundary = {
   ownerId: string
@@ -200,7 +166,6 @@ export function createCareerDeliverablesFactory(boundary: Boundary) {
     }
 
     return {
-      inject: ['slots', 'sidebarRightTabs', 'sidebarRight'],
       apply(ctx: SlotContext) {
         const Header = ({ sessionId }: SessionSeat) => sessionId && sessionPattern.test(sessionId)
           ? h(Button, {
@@ -214,9 +179,7 @@ export function createCareerDeliverablesFactory(boundary: Boundary) {
           if (!sessionId || !sessionPattern.test(sessionId)) return null
           return h(CareerView, { key: sessionId, sessionId, visible: tab.visible, actions: tab.actions })
         }
-        ctx.effect(() => ctx.sidebarRightTabs.register({ id: careerDeliverablesId, kind: tabKind, title: () => tabTitle }), 'CPA career tab')
-        ctx.effect(() => ctx.slots.inject(sessionHeader, () => ctx.slots.register({ name: sessionHeader, id: careerDeliverablesId }, Header)), 'CPA career action')
-        ctx.effect(() => ctx.slots.inject(tabBody, () => ctx.slots.register({ name: tabBody, key: careerDeliverablesId }, Panel)), 'CPA career tab body')
+        registerSessionTab(ctx, careerDeliverablesId, tabKind, tabTitle, Header, Panel)
       },
     }
   }

@@ -11,6 +11,7 @@ import {
   readConversationInputs,
   readRunInteractions,
   readTaskRun,
+  resumeAgentRun,
   submitConversationInput,
   subscribeConversationEvents,
   type ConversationInputBody,
@@ -146,6 +147,20 @@ export const cpaWorkbenchApi = {
     return readData(await controlAgentRun(runId, {
       intent: 'cancel', task_id: runId, expected_revision: expectedRevision,
     }, requireOperationKey(userOperationKey)))
+  },
+
+  async pause(runId: string, expectedRevision: number) {
+    requireHttp()
+    requireId(runId)
+    return readData(await controlAgentRun(runId, {
+      intent: 'pause', task_id: runId, expected_revision: expectedRevision,
+    }))
+  },
+
+  async resume(runId: string, expectedRevision: number) {
+    requireHttp()
+    requireId(runId)
+    return readData(await resumeAgentRun(runId, expectedRevision))
   },
 
   async readInteractions(runId: string) {
