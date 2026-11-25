@@ -6,6 +6,7 @@ import type {
 import { httpGet, httpPost } from '../../../../src/api/adapters/httpAdapter'
 import {
   answerRunInteraction,
+  bindTaskResources,
   controlAgentRun,
   readConversationInputs,
   readRunInteractions,
@@ -16,7 +17,7 @@ import {
   type ConversationInputReceipt,
   type InteractionAnswer,
 } from '../../../../src/api/agentTask'
-import { getAgentFileEvents, uploadAgentFile } from '../../../../src/api/agentMedia'
+import { getAgentFileEvents, uploadAgentFile, type AgentFileMeta } from '../../../../src/api/agentMedia'
 import { getApiMode } from '../../../../src/api/config'
 import type { ApiEnvelope } from '../../../../src/api/types'
 import { toWorkbenchEvent, type WorkbenchEvent } from './public-events'
@@ -156,11 +157,29 @@ export const cpaWorkbenchApi = {
     return readData(await answerRunInteraction(runId, answer, requireOperationKey(userOperationKey)))
   },
 
-  async upload(sessionId: string, file: File, expectedRevision: number) {
+  async stageFile(sessionId: string, file: File) {
     requireHttp()
     requireId(sessionId)
-    const item = await uploadAgentFile(file, { sessionId, taskContextVersion: expectedRevision })
-    return { id: item.file_id, name: item.filename ?? file.name, status: item.status }
+    // Store owner/session-bound bytes now; don't mutate the existing composer
+    // just because a file was picked, dropped, or removed in the Harness UI.
+    const item = await uploadAgentFile(file, { sessionId })
+    if (!('session_id' in item) || item.session_id !== sessionId) {
+      throw new Error('文件回执与当前星途会话不一致。')
+    }
+    return item
+  },
+
+  async bindComposer(sessionId: string, fileIds: string[], revision: number, key: string) {
+    requireHttp()
+    requireId(sessionId)
+    return readData(await bindTaskResources(
+      sessionId, fileIds.map(file_id => ({ file_id })), revision, requireOperationKey(key), 'composer',
+    ))
+  },
+
+  async retryFile(fileId: string) {
+    requireHttp()
+    return readData(await httpPost<AgentFileMeta>(`/api/agent/files/${requireId(fileId)}/retry`, {}))
   },
 
   async readFileEvents(fileId: string, after: number) {

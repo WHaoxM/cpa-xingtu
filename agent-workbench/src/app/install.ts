@@ -1,15 +1,16 @@
 import { currentAccount } from '../../../src/api/auth'
 import { UserRole } from '../../../src/types/user'
-import { makeCpaConnection } from '../integration/cpa/connection'
+import { makeCpaBridge } from '../integration/cpa/connection'
 import { cpaWorkbenchApi } from '../integration/cpa/session-api'
 
 type BootRow = { id: string; url: string }
 type WorkbenchWindow = Window & {
   __DSH_BOOT__?: { entries: BootRow[] }
   __DSH_TRANSPORT__?: {
-    rpc: ReturnType<typeof makeCpaConnection>
+    rpc: ReturnType<typeof makeCpaBridge>['rpc']
     loadBundle: (url: string) => Promise<void>
   }
+  __DSH_FILE_UPLOAD__?: ReturnType<typeof makeCpaBridge>['fileUpload']
 }
 
 function createStaticBundleLoader(entries: BootRow[]) {
@@ -64,11 +65,15 @@ async function start() {
   const app = window as WorkbenchWindow
   const graph = app.__DSH_BOOT__
   if (!graph?.entries.length) throw new Error('缺少锁定版本的工作台启动清单。')
-  if (app.__DSH_TRANSPORT__ !== undefined) throw new Error('工作台传输已重复初始化。')
+  if (app.__DSH_TRANSPORT__ !== undefined || app.__DSH_FILE_UPLOAD__ !== undefined) {
+    throw new Error('工作台传输已重复初始化。')
+  }
+  const bridge = makeCpaBridge(account.id, initialSession)
   app.__DSH_TRANSPORT__ = {
-    rpc: makeCpaConnection(account.id, initialSession),
+    rpc: bridge.rpc,
     loadBundle: createStaticBundleLoader(graph.entries),
   }
+  app.__DSH_FILE_UPLOAD__ = bridge.fileUpload
   const path = document.querySelector<HTMLScriptElement>('script[data-shell]')?.dataset.shell
   if (!path || !/^\.\/assets\/[a-zA-Z\d_.-]+\.js$/.test(path)) throw new Error('缺少原版工作台入口。')
   await import(/* @vite-ignore */ new URL(path, document.baseURI).href)

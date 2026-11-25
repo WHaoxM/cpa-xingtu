@@ -1,4 +1,5 @@
 import { currentAccount } from '../../../../src/api/auth'
+import { createAttachmentUpload } from './attachment-upload'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
 import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
@@ -52,12 +53,12 @@ function promptContent(value: unknown) {
   }
   const message = text.join('')
   if (!message.trim() && !files.length) throw new Error('不能发送空消息。')
-  return { message, files }
+  return { message, files: [...new Set(files)] }
 }
 
 const grantFor = (id: string) => ({
   resource: { kind: 'session', id },
-  actions: ['session/cancel', 'session/follow', 'session/page', 'session/prompt'],
+  actions: ['fileUploads/upload', 'session/cancel', 'session/follow', 'session/page', 'session/prompt'],
 })
 
 /**
@@ -66,10 +67,11 @@ const grantFor = (id: string) => ({
  * to an upstream Host, its cookie, a shell or an API endpoint derived from RPC
  * input. A CPA account is required on each fresh generation.
  */
-export function makeCpaConnection(ownerId: string, initialSession?: string) {
+export function makeCpaBridge(ownerId: string, initialSession?: string) {
   const verifyOwner = async () => {
     if ((await currentAccount()).id !== ownerId) throw new Error('星途登录账号已改变，请刷新工作台。')
   }
+  const upload = createAttachmentUpload(verifyOwner)
   type PublicRun = { running: boolean; activeId?: string; error?: string }
   const observations = new Map<string, PublicRun>()
   const runListeners = new Set<() => void>()
@@ -157,7 +159,7 @@ export function makeCpaConnection(ownerId: string, initialSession?: string) {
       })
     }
   }
-  return {
+  const rpc = {
     async call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal) {
       signal?.throwIfAborted()
       if (channel !== '/api') return denied()
@@ -214,6 +216,8 @@ export function makeCpaConnection(ownerId: string, initialSession?: string) {
           return denied('发送请求缺少有效的操作身份。')
         }
         const body = promptContent(options.content)
+        await verifyOwner()
+        upload.assertReady(sessionId, body.files)
         await journal.submit(sessionId, options.requestId, body.message, body.files, options.mode, signal)
         return ok({ accepted: true })
       }
@@ -274,4 +278,5 @@ export function makeCpaConnection(ownerId: string, initialSession?: string) {
       await untilAborted(signal)
     },
   }
+  return { rpc, fileUpload: { fetch: upload.fetch } }
 }

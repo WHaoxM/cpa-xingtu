@@ -65,7 +65,15 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
 }
 
 type Group = ReturnType<typeof makeRecords>[number]
-type Pending = { key: string; input: ConversationInputBody; inputId?: string; runId?: string }
+type ComposerBinding = { ids: string[]; revision: number }
+type Pending = {
+  key: string
+  input: ConversationInputBody
+  binding?: ComposerBinding
+  prepared?: Promise<ConversationInputBody>
+  inputId?: string
+  runId?: string
+}
 
 function boundedCount(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
@@ -143,6 +151,7 @@ export function createHistoryJournal(
     if (existing?.inputId) return
     signal?.throwIfAborted()
     const snapshot = existing ? undefined : await cpaWorkbenchApi.readInputs(sessionId)
+    if (!existing && requests.has(key)) return submit(sessionId, key, message, fileIds, mode, signal)
     if (!existing && !Number.isSafeInteger(snapshot?.task?.revision)) throw new Error('未能确认会话版本，未发送。')
     if (!existing && mode === 'steer' && snapshot?.task?.active_run_id) {
       throw new Error('星途当前运行不支持立即改向；请选择排队或先停止任务。')
@@ -151,15 +160,45 @@ export function createHistoryJournal(
       message, attachment_ids: fileIds, expected_revision: snapshot!.task.revision,
       settings: { conversation_profile: 'unified-v1' as const, plan_mode: false },
     }
-    const pending = existing ?? { key, input }
+    let binding: ComposerBinding | undefined
+    if (!existing && fileIds.length) {
+      const composerIds = (snapshot?.task?.composer_files ?? []).map(file => file.file_id)
+      const ids = [...new Set([...composerIds, ...fileIds])]
+      if (ids.length > 8) throw new Error('待发送附件超过 8 份；请先清理原有草稿或减少所选附件。')
+      if (ids.length !== composerIds.length) binding = { ids, revision: input.expected_revision }
+    }
+    const pending: Pending = existing ?? { key, input, binding }
     requests.set(key, pending)
     signal?.throwIfAborted()
-    const response = await cpaWorkbenchApi.submit(sessionId, input, key)
+    // Save the composer selection once, then freeze the input body. The owner
+    // may already have a separate draft: those files stay selected there, but
+    // only the attachment IDs from this prompt are sent.
+    pending.prepared ??= prepareInput(sessionId, pending).catch(error => {
+      pending.prepared = undefined
+      throw error
+    })
+    const prepared = await pending.prepared
+    signal?.throwIfAborted()
+    const response = await cpaWorkbenchApi.submit(sessionId, prepared, key)
     if (!response.receipt?.input_id) throw new Error('尚不能确认输入是否被接收，请先重读会话，不要盲目重发。')
     pending.inputId = response.receipt.input_id
     pending.runId = response.receipt.run_id
     observe(sessionId, response)
     wake(sessionId)
+  }
+
+  async function prepareInput(sessionId: string, pending: Pending): Promise<ConversationInputBody> {
+    const binding = pending.binding
+    if (!binding) return pending.input
+    const context = await cpaWorkbenchApi.bindComposer(
+      sessionId, binding.ids, binding.revision, `harness-attachments-${pending.key}`,
+    )
+    const files = new Set(context.composer_files?.map(file => file.file_id))
+    if (context.revision !== binding.revision + 1 || files.size !== binding.ids.length ||
+        !binding.ids.every(id => files.has(id))) {
+      throw new Error('待发送附件已在另一处变化，未发送。请重新打开会话核对。')
+    }
+    return { ...pending.input, expected_revision: context.revision }
   }
 
   async function page(sessionId: string, request: { throughSeq?: unknown; beforeSeq?: unknown; maxMessages?: unknown }, signal: AbortSignal) {
