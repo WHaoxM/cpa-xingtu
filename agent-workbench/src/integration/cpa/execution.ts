@@ -1,5 +1,5 @@
 import type { AgentRunControlSnapshot, InteractionAnswer, RunInteraction } from '../../../../src/api/agentTask'
-import { canPauseTask, canResumeTask } from '../../../../src/components/agent/agentRunControlModel'
+import { canPauseTask, canResumeTask, canReviseTask, controlRequest } from '../../../../src/components/agent/agentRunControlModel'
 import { cpaWorkbenchApi } from './session-api'
 
 const waiting = new Set(['waiting_input', 'waiting_authorization'])
@@ -7,6 +7,17 @@ const cannotStop = new Set(['completed', 'failed', 'cancelled', 'partial', 'need
 
 type Control = 'pause' | 'resume' | 'stop'
 type RunWithSession = AgentRunControlSnapshot & { session_id?: string }
+export type TaskRevision =
+  | { kind: 'goal'; value: string }
+  | { kind: 'addConstraint'; value: string }
+  | { kind: 'replaceConstraint'; previous: string; value: string }
+
+async function operationKey(prefix: string, body: unknown) {
+  const bytes = new TextEncoder().encode(JSON.stringify(body))
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+    value => value.toString(16).padStart(2, '0')).join('')
+  return `${prefix}-${digest}`
+}
 
 function matchesSession(run: RunWithSession, sessionId: string, runId: string) {
   return run.run_id === runId && run.session_id === sessionId
@@ -19,6 +30,7 @@ export function controlsFor(run: AgentRunControlSnapshot) {
     pause: open && canPauseTask(run),
     resume: open && canResumeTask(run),
     stop: open,
+    revise: open && run.task_contract?.revision === run.current_contract_revision && canReviseTask(run),
   }
 }
 
@@ -74,6 +86,40 @@ export async function controlExecution(sessionId: string, shown: AgentRunControl
   }
 }
 
+export async function reviseExecution(sessionId: string, shown: AgentRunControlSnapshot, edit: TaskRevision, signal: AbortSignal) {
+  const run = await requireSameRun(sessionId, shown)
+  signal.throwIfAborted()
+  const contract = run.task_contract
+  if (!contract || !controlsFor(run).revise) throw new Error('当前任务不能修订。')
+  const value = edit.value.trim()
+  const limit = edit.kind === 'goal' ? 2000 : 1000
+  if (!value || value.length > limit || value.includes('\x00')) throw new Error('修订内容不符合长度要求。')
+  if ((edit.kind === 'goal' && value === contract.goal) ||
+      (edit.kind !== 'goal' && contract.constraints.includes(value)) ||
+      (edit.kind === 'replaceConstraint' && !contract.constraints.includes(edit.previous)) ||
+      (edit.kind === 'addConstraint' && contract.constraints.length >= 64)) {
+    throw new Error('当前契约没有对应可保存的变更。')
+  }
+  const body = edit.kind === 'goal' ? controlRequest(run, 'revise_goal', { goal: value })
+    : edit.kind === 'addConstraint' ? controlRequest(run, 'supplement', { add_constraints: [value] })
+      : controlRequest(run, 'supplement', { constraint_updates: [{ current: edit.previous, replacement: value }] })
+  const key = await operationKey('harness-revision', [sessionId, body])
+  if (new TextEncoder().encode(JSON.stringify(body)).length > 8192) {
+    throw new Error('修订内容超过服务可接受的大小，请缩短。')
+  }
+  signal.throwIfAborted()
+  const result = await cpaWorkbenchApi.revise(body, key)
+  const next = result.run
+  if (!next || !matchesSession(next, sessionId, run.run_id) || !next.task_contract ||
+      next.current_contract_revision !== run.current_contract_revision + 1 ||
+      next.task_contract.revision !== next.current_contract_revision ||
+      (edit.kind === 'goal' ? next.task_contract.goal !== value
+        : !next.task_contract.constraints.includes(value)) ||
+      (edit.kind === 'replaceConstraint' && next.task_contract.constraints.includes(edit.previous))) {
+    throw new Error('服务未确认当前任务的确切修订版本。')
+  }
+}
+
 export async function answerExecution(
   sessionId: string, shown: AgentRunControlSnapshot, row: RunInteraction,
   answer: Record<string, unknown>, signal: AbortSignal,
@@ -90,11 +136,9 @@ export async function answerExecution(
   }
   // Same exact request and explicit decision retry with the same key across
   // refresh. Don't persist personal answers or retry writes from observers.
-  const bytes = new TextEncoder().encode(JSON.stringify(body))
-  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-    value => value.toString(16).padStart(2, '0')).join('')
+  const key = await operationKey('harness-answer', body)
   signal.throwIfAborted()
-  const result = await cpaWorkbenchApi.answerInteraction(run.run_id, body, `harness-answer-${hash}`)
+  const result = await cpaWorkbenchApi.answerInteraction(run.run_id, body, key)
   if (result.receipt?.request_id !== row.request_id || result.receipt?.status !== 'answered') {
     throw new Error('尚不能确认回答回执。')
   }

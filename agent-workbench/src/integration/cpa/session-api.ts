@@ -17,6 +17,7 @@ import {
   subscribeConversationEvents,
   type ConversationInputBody,
   type ConversationInputReceipt,
+  type AgentRunControlRequest,
   type InteractionAnswer,
   type InboxMutation,
   type TaskReference,
@@ -170,6 +171,15 @@ export const cpaWorkbenchApi = {
     requireHttp()
     requireId(runId)
     return readData(await resumeAgentRun(runId, expectedRevision))
+  },
+
+  async revise(control: AgentRunControlRequest, key: string) {
+    requireHttp()
+    requireId(control.task_id)
+    if (control.intent !== 'revise_goal' && control.intent !== 'supplement') {
+      throw new Error('当前操作不是任务修订。')
+    }
+    return readData(await controlAgentRun(control.task_id, control, requireOperationKey(key)))
   },
 
   async readInteractions(runId: string) {

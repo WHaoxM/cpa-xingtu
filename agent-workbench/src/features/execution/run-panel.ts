@@ -1,8 +1,9 @@
 import type { AgentRunControlSnapshot, RunInteraction } from '../../../../src/api/agentTask'
 import { statusLabel } from '../../../../src/components/agent/agentRunControlModel'
-import { answerExecution, controlExecution, controlsFor, readExecution } from '../../integration/cpa/execution'
+import { answerExecution, controlExecution, controlsFor, readExecution, reviseExecution, type TaskRevision } from '../../integration/cpa/execution'
 import { applyQueueOperation } from '../../integration/cpa/queue'
 import { registerSessionTab, type ReactRuntime, type SessionSeat, type SlotContext, type TabActions, type TabSeat } from '../../integration/harness/slots'
+import { createTaskRevisionCard } from './task-revision'
 
 const id = 'cpa-session-execution'
 const title = '任务控制'
@@ -21,8 +22,10 @@ type Boundary = {
 
 export function createExecutionFactory(boundary: Boundary) {
   return (require: (id: string) => unknown) => {
-    const { createElement: h, useEffect, useRef, useState } = require('react') as ReactRuntime
-    const { Button } = require('@deepseek-ai/dsh-client-ui-primitives') as { Button: unknown }
+    const react = require('react') as ReactRuntime
+    const { createElement: h, useEffect, useRef, useState } = react
+    const { Button, Modal } = require('@deepseek-ai/dsh-client-ui-primitives') as { Button: unknown; Modal: unknown }
+    const TaskRevisionCard = createTaskRevisionCard(react, Button, Modal)
     const action = (label: string, onClick: () => void, disabled = false, variant = 'outline') => (
       h(Button, { variant, size: 'sm', onClick, disabled }, label)
     )
@@ -125,20 +128,26 @@ export function createExecutionFactory(boundary: Boundary) {
         }
       }, [sessionId, visible, revision])
 
-      async function perform(send: (signal: AbortSignal) => Promise<unknown>) {
-        if (!visible || !isSelected() || actionRequest.current) return
+      async function perform(
+        send: (signal: AbortSignal) => Promise<unknown>,
+        success = '操作已提交。任务是否推进以重新读取的状态为准。',
+      ) {
+        if (!visible || !isSelected() || actionRequest.current) return false
         const operation = new AbortController()
         actionRequest.current = operation
         setBusy(true)
         setNotice('')
         try {
           await boundary.verifyOwner()
-          if (!isSelected()) return
+          if (!isSelected()) return false
           operation.signal.throwIfAborted()
           await send(operation.signal)
-          if (!operation.signal.aborted) setNotice('操作已提交。任务是否推进以重新读取的状态为准。')
+          if (operation.signal.aborted) return false
+          setNotice(success)
+          return true
         } catch {
           if (!operation.signal.aborted) setNotice('未能确认本次操作，请先核对最新状态，再决定是否重试。')
+          return false
         } finally {
           actionRequest.current = null
           setBusy(false)
@@ -189,7 +198,13 @@ export function createExecutionFactory(boundary: Boundary) {
           !queueActions.queuePaused && confirm === queueConfirm ? action('返回', () => { setConfirm('') }, busy, 'ghost') : null,
         ) : null,
         progress && progress.runId === runId ? h('p', { className: 'cpa-run-secondary', role: 'status' }, progress.message) : null,
-        run?.task_contract?.goal ? h('p', null, run.task_contract.goal) : null,
+        run?.task_contract ? h(TaskRevisionCard, {
+          key: run.run_id, contract: run.task_contract, canRevise: !!controls?.revise, busy,
+          save: (edit: TaskRevision) => perform(
+            signal => reviseExecution(sessionId, run, edit, signal),
+            '已确认同一任务的新版本。是否已重新规划，以最新任务状态为准。',
+          ),
+        }) : null,
         !row && run && ['waiting_input', 'waiting_authorization'].includes(run.status)
           ? h('p', { className: 'cpa-run-secondary' }, '没有可提交的当前问题或计划版本；请重新读取确认。') : null,
         row && run ? h(Interaction, {

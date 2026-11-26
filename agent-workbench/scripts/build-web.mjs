@@ -98,7 +98,8 @@ const rows = browserPackages.map(path => {
 
 // Our extension factory lives in cpa-entry.js. The installer registers it
 // in the original parser queue before handing off to AppWebEntry.
-const extensionInputs = ['app/workbench-extension.ts', 'app/site-handoff.ts', 'integration/harness/slots.ts']
+const extensionInputs = ['app/workbench-extension.ts', 'app/site-handoff.ts', 'integration/harness/slots.ts',
+  'features/execution/task-revision.ts']
 for (const [dir, file] of featureStyles) {
   add(file, from(project, `src/${dir}/${file}`))
   extensionInputs.push(`${dir}/${file}`, `${dir}/${file.replace(/\.css$/, '.ts')}`)

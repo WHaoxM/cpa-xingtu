@@ -10,6 +10,8 @@ type WireEntry = {
 }
 
 const RUN_USER_ID = /^task-user-(run_[a-f\d]+)$/
+const RUN_CONTROL_ID = /^task-control-(run_[a-f\d]+)-(\d{1,16})$/
+const CONTROL_PREFIX = '结构化任务变更（不是用户原话）：'
 const RECENT_MESSAGES = 40
 const MAX_MESSAGES_PER_WINDOW = 100
 const last = <T>(items: readonly T[]): T | undefined => items[items.length - 1]
@@ -32,6 +34,37 @@ function displayEnd(message: Message): object {
   }
 }
 
+function persistedControlText(message: Message, identity: RegExpExecArray) {
+  const generic = '任务设置变更（不是对话消息）'
+  if (!message.content.startsWith(CONTROL_PREFIX)) return generic
+  try {
+    const accepted = JSON.parse(message.content.slice(CONTROL_PREFIX.length))
+    if (accepted?.task_id !== identity[1] || !Number.isSafeInteger(accepted.expected_revision) ||
+        accepted.expected_revision + 1 !== Number(identity[2])) return generic
+    const patch = accepted.patch
+    // Permit the user-authored text from known fields only, not the stored
+    // control JSON, service IDs, or internal planning/budget fields.
+    if (accepted.intent === 'revise_goal' && typeof patch?.goal === 'string') {
+      return `${generic}\n新目标：${patch.goal}`
+    }
+    if (accepted.intent === 'supplement') {
+      const additions: string[] = Array.isArray(patch?.add_constraints)
+        ? patch.add_constraints.filter((line: unknown): line is string => typeof line === 'string') : []
+      const changes: string[] = Array.isArray(patch?.constraint_updates)
+        ? patch.constraint_updates.flatMap((row: { replacement?: unknown } | null) =>
+          typeof row?.replacement === 'string' ? [row.replacement] : []) : []
+      const notes = [
+        ...additions.map(line => `新增约束：${line}`),
+        ...changes.map(line => `修改约束：${line}`),
+      ]
+      if (notes.length) return [generic, ...notes].join('\n')
+    }
+  } catch {
+    // Fail closed: don't expose raw JSON if older records don't match.
+  }
+  return generic
+}
+
 /**
  * Project the CPA display timeline, not the upstream execution log. Each
  * canonical message has a render-only group: 3 wire entries for a user
@@ -44,7 +77,8 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
     const turn = page.window.start + index + 1
     const time = timeOf(message.timestamp)
     const rows = [record(seq++, time, 'turn/start', { turn })]
-    const parts = [{ type: 'text', text: message.content }]
+    const change = message.role === 'user' ? RUN_CONTROL_ID.exec(message.messageId) : null
+    const parts = [{ type: 'text', text: change ? persistedControlText(message, change) : message.content }]
     for (const title of message.attachments) parts.push({ type: 'text', text: '\n附件：' + title })
     const content = { id: message.messageId, role: message.role, content: parts }
     if (message.role === 'user') {
@@ -54,9 +88,9 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
         ...content, source: { kind: 'user', ...(rpcId ? { rpcId } : {}) },
       }, true))
       // Stable three-entry group for every user message, including backward
-      // pages. Only a CPA-admitted input owns an otherwise empty live Step;
+      // pages. Only a CPA-admitted input/control owns an otherwise empty live Step;
       // the following canonical assistant message still owns its own group.
-      rows.push(runId ? record(seq++, time, 'step/start', { turn, step: 1 })
+      rows.push(runId || change ? record(seq++, time, 'step/start', { turn, step: 1 })
         : record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
     } else {
       rows.push(record(seq++, time, 'step/start', { turn, step: 1 }))
@@ -75,9 +109,12 @@ type Group = ReturnType<typeof makeRecords>[number]
 function previewAnchor(snapshot: ConversationInputReceipt, tail: Group | undefined): PreviewAnchor | undefined {
   const run = snapshot.run
   const entry = tail && last(tail.rows)
+  const change = tail && RUN_CONTROL_ID.exec(tail.id)
   if (!run || run.run_id !== snapshot.task?.active_run_id || run.cancel_requested || run.pause_requested ||
       !run.current_contract_revision || !Number.isSafeInteger(run.current_contract_revision) ||
-      !canPreviewStatus(run.status) || !tail || !entry || RUN_USER_ID.exec(tail.id)?.[1] !== run.run_id) return
+      !canPreviewStatus(run.status) || !tail || !entry) return
+  if (change ? change[1] !== run.run_id || Number(change[2]) !== run.current_contract_revision
+    : RUN_USER_ID.exec(tail.id)?.[1] !== run.run_id) return
   const seq = 'last_event_seq' in run ? run.last_event_seq : undefined
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) return
   return { runId: run.run_id, contract: run.current_contract_revision, turn: tail.ordinal + 1, sequence: entry.event.seq, runEventSeq: seq }

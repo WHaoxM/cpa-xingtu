@@ -36,7 +36,11 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.cpa-run-card textarea {
+.cpa-task-revision, .cpa-task-revision label { display: grid; gap: 8px; min-width: 0; }
+.cpa-task-revision select { max-width: 100%; font: inherit; }
+
+.cpa-run-card textarea,
+.cpa-task-revision textarea {
   box-sizing: border-box;
   width: 100%;
   min-height: 64px;
@@ -45,6 +49,6 @@
   border: 1px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   color: inherit;
-  background: inherit;
+  background: var(--dsw-alias-bg-layer-1);
   font: inherit;
 }
