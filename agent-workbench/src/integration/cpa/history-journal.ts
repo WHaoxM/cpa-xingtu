@@ -1,5 +1,6 @@
 import { cpaWorkbenchApi, followWorkbenchSession } from './session-api'
 import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
+import { parseCpaRunTime } from './run-time'
 import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
 import { ApiError } from '../../../../src/api/types'
 
@@ -14,6 +15,7 @@ type WireEntry = {
 }
 
 const RUN_USER_ID = /^task-user-(run_[a-f\d]+)$/
+const RUN_REPLY_ID = /^task-reply-run_[a-f\d]+(?:-\d+)?$/
 const RUN_CONTROL_ID = /^task-control-(run_[a-f\d]+)-(\d{1,16})$/
 const CONTROL_PREFIX = '结构化任务变更（不是用户原话）：'
 const RECENT_MESSAGES = 40
@@ -24,8 +26,11 @@ function record(seq: number, time: number, type: string, data: object, append = 
   return { type: 'event', event: { type, seq, time, data, ...(append ? { surfaceOp: 'append' } : {}) } }
 }
 
-function timeOf(value?: string) {
-  const time = value ? Date.parse(value) : NaN
+function timeOf(message?: Message) {
+  if (!message?.timestamp) return 0
+  const isRunMessage = RUN_USER_ID.test(message.messageId) ||
+    RUN_REPLY_ID.test(message.messageId) || RUN_CONTROL_ID.test(message.messageId)
+  const time = isRunMessage ? parseCpaRunTime(message.timestamp) : Date.parse(message.timestamp)
   return Number.isFinite(time) ? time : 0
 }
 
@@ -79,7 +84,7 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
   let seq = page.window.start * 3 + page.window.preceding_assistants * 2
   return page.messages.map((message, index) => {
     const turn = page.window.start + index + 1
-    const time = timeOf(message.timestamp)
+    const time = timeOf(message)
     const rows = [record(seq++, time, 'turn/start', { turn })]
     const change = message.role === 'user' ? RUN_CONTROL_ID.exec(message.messageId) : null
     const parts: HistoryPart[] = [{ type: 'text', text: change ? persistedControlText(message, change) : message.content }]
@@ -219,9 +224,16 @@ export function createHistoryJournal(
     // Receipt lookup is owner-scoped and read-only; observing or reconnecting
     // must never send the input again, even if it waited in the inbox.
     for (const item of entries.values()) {
-      if (!item.inputId || item.runId) continue
+      if (item.runId) continue
       signal.throwIfAborted()
-      const receipt = await cpaWorkbenchApi.readInputReceipt(sessionId, item.inputId)
+      // The run's history row can arrive over SSE before the POST response.
+      // In that ordering read the same operation, not a match on message text.
+      // Project rpcId with the first durable row so Harness can retire its echo.
+      const receipt = item.inputId
+        ? await cpaWorkbenchApi.readInputReceipt(sessionId, item.inputId)
+        : (await cpaWorkbenchApi.readOperationReceipt(sessionId, item.key))?.receipt
+      if (!receipt) continue
+      item.inputId = receipt.input_id
       if (receipt.run_id) item.runId = receipt.run_id
     }
   }
@@ -240,7 +252,7 @@ export function createHistoryJournal(
     const receipt = state.receipt
     if (!receipt?.input_id) throw new Error('服务未确认输入是否被接收。')
     pending.inputId = receipt.input_id
-    pending.runId = receipt.run_id
+    pending.runId ??= receipt.run_id
     unconfirmed.delete(sessionId)
     publishSnapshot(sessionId, state)
     wake(sessionId)
@@ -411,7 +423,7 @@ export function createHistoryJournal(
     const lastPrompt = last(userMessages)
     yield {
       type: 'snapshot',
-      header: { version: 4, id: sessionId, createdAt: timeOf(history.messages[0]?.timestamp), isSeeded: false },
+      header: { version: 4, id: sessionId, createdAt: timeOf(history.messages[0]), isSeeded: false },
       cursor: watermark,
       records: records.flatMap(group => group.rows),
       hasMore: (records[0]?.ordinal ?? 0) > 0,
@@ -419,7 +431,7 @@ export function createHistoryJournal(
         asOfSeq: watermark,
         values: {
           ...(title ? { title } : {}),
-          sessionListMetadata: { blank: !tail, lastPromptAt: lastPrompt ? timeOf(lastPrompt.timestamp) || null : null },
+          sessionListMetadata: { blank: !tail, lastPromptAt: timeOf(lastPrompt) || null },
         },
       },
       assistantStream: { revision: 0 },

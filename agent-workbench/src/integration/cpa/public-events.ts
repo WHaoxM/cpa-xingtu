@@ -1,4 +1,5 @@
 import type { ConversationEvent } from '../../../../src/api/agentTask'
+import { parseCpaRunTime } from './run-time'
 
 export type AnswerFrame =
   | { kind: 'started' | 'completed' | 'interrupted' }
@@ -60,7 +61,7 @@ export function toWorkbenchEvent(frame: ConversationEvent): WorkbenchEvent {
     runId: frame.run_id,
     runSequence: event.event_seq,
     status: event.run_status,
-    time: Date.parse(event.occurred_at),
+    time: parseCpaRunTime(event.occurred_at),
     visible,
   }
 }
