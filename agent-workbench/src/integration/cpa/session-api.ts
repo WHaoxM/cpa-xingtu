@@ -49,6 +49,12 @@ type HistoryWindow = {
   before_message_id: string | null
 }
 
+type HistoryAttachment =
+  | { available: true; file_id: string; name: string; bytes: number }
+  | { available: false }
+
+type WorkbenchHistoryMessage = AgentHistoryMessage & { input_attachments?: HistoryAttachment[] }
+
 function requireHttp() {
   if (getApiMode() !== 'http') throw new Error('Harness 工作台需要已认证的星途后端，不能用演示会话代替。')
 }
@@ -104,7 +110,7 @@ export const cpaWorkbenchApi = {
   async readHistory(sessionId: string, before?: string) {
     requireHttp()
     const sid = requireId(sessionId)
-    const page = readData(await httpGet<{ messages: AgentHistoryMessage[]; history_window: HistoryWindow }>(
+    const page = readData(await httpGet<{ messages: WorkbenchHistoryMessage[]; history_window: HistoryWindow }>(
       `/api/agent/session/${sid}/history`, { limit: 100, view: 'window', before_message_id: before },
     ))
     const window = page.history_window
@@ -114,13 +120,14 @@ export const cpaWorkbenchApi = {
         window.end - window.start !== page.messages.length) {
       throw new Error('服务未返回可确认的历史分页边界。')
     }
-    const messages = page.messages.map(({ id, message_id, role, content, timestamp, created_at, outcome, parts, metadata }) => {
+    const messages = page.messages.map(({ id, message_id, role, content, timestamp, created_at, outcome, parts, metadata, input_attachments }) => {
       const messageId = message_id ?? id
       if (!messageId || (role !== 'user' && role !== 'assistant')) throw new Error('服务未返回有效的历史消息身份。')
       return {
         messageId, role, content, timestamp: timestamp ?? created_at,
         outcome: outcome ?? metadata?.outcome,
-        attachments: (parts ?? metadata?.parts_v1 ?? [])
+        inputAttachments: input_attachments,
+        legacyAttachmentNames: (parts ?? metadata?.parts_v1 ?? [])
           .flatMap(part => part.type === 'attachment' && part.title ? [part.title] : []),
       }
     })

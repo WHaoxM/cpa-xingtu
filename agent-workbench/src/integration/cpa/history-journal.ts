@@ -4,6 +4,9 @@ import type { ConversationInputBody, ConversationInputReceipt } from '../../../.
 
 type History = Awaited<ReturnType<typeof cpaWorkbenchApi.readHistory>>
 type Message = History['messages'][number]
+type HistoryPart =
+  | { type: 'text'; text: string }
+  | { type: 'file'; attachment: { attachmentId: string; name: string; bytes: number } }
 type WireEntry = {
   type: 'event'
   event: { type: string; seq: number; time: number; data: object; surfaceOp?: 'append' }
@@ -78,8 +81,18 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
     const time = timeOf(message.timestamp)
     const rows = [record(seq++, time, 'turn/start', { turn })]
     const change = message.role === 'user' ? RUN_CONTROL_ID.exec(message.messageId) : null
-    const parts = [{ type: 'text', text: change ? persistedControlText(message, change) : message.content }]
-    for (const title of message.attachments) parts.push({ type: 'text', text: '\n附件：' + title })
+    const parts: HistoryPart[] = [{ type: 'text', text: change ? persistedControlText(message, change) : message.content }]
+    if (message.inputAttachments) {
+      for (const file of message.inputAttachments) {
+        if (file.available && file.file_id && file.name && Number.isSafeInteger(file.bytes) && file.bytes >= 0) {
+          parts.push({ type: 'file', attachment: { attachmentId: file.file_id, name: file.name, bytes: file.bytes } })
+        } else {
+          parts.push({ type: 'text', text: '\n原附件不可核对' })
+        }
+      }
+    } else {
+      for (const title of message.legacyAttachmentNames) parts.push({ type: 'text', text: '\n附件：' + title })
+    }
     const content = { id: message.messageId, role: message.role, content: parts }
     if (message.role === 'user') {
       const runId = RUN_USER_ID.exec(message.messageId)?.[1]
