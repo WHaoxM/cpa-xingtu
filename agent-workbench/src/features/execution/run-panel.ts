@@ -6,7 +6,7 @@ import { registerSessionTab, type ReactRuntime, type SessionSeat, type SlotConte
 import { createTaskRevisionCard } from './task-revision'
 
 const id = 'cpa-session-execution'
-const title = '任务控制'
+const title = '待补充或确认'
 const sessionPattern = /^session_[A-Za-z\d_-]{1,96}$/
 type State = Awaited<ReturnType<typeof readExecution>>
 type Boundary = {
@@ -16,8 +16,6 @@ type Boundary = {
   runStatus(sessionId: string): string | undefined
   progressFor(sessionId: string, runId: string): string | undefined
   watchProgress(sessionId: string, invalidate: () => void): () => void
-  planReviewEnabled(sessionId: string): boolean
-  setPlanReview(sessionId: string, enabled: boolean): void
 }
 
 export function createExecutionFactory(boundary: Boundary) {
@@ -82,7 +80,6 @@ export function createExecutionFactory(boundary: Boundary) {
       const [confirm, setConfirm] = useState('')
       const [notice, setNotice] = useState('')
       const [progress, setProgress] = useState<{ runId: string; message: string } | undefined>(undefined)
-      const [planReview, setPlanReview] = useState(boundary.planReviewEnabled(sessionId))
       const actionRequest = useRef<AbortController | null>(null)
       const refresh = () => { setRevision(value => value + 1) }
       useEffect(() => actions.bindCommands({ refresh }), [actions])
@@ -224,18 +221,6 @@ export function createExecutionFactory(boundary: Boundary) {
           controls.stop && confirm === confirmKey ? action('返回', () => { setConfirm('') }, busy, 'ghost') : null,
         ) : null,
         notice ? h('p', { role: 'status' }, notice) : null,
-        h('label', { className: 'cpa-run-setting' },
-          h('input', {
-            type: 'checkbox', checked: planReview, disabled: !state || busy,
-            onChange: (event: { currentTarget: HTMLInputElement }) => {
-              if (!isSelected()) return
-              const enabled = event.currentTarget.checked
-              boundary.setPlanReview(sessionId, enabled)
-              setPlanReview(enabled)
-            },
-          }),
-          '新消息先审阅计划（仅本页当前会话）',
-        ),
       )
     }
 
@@ -252,9 +237,10 @@ export function createExecutionFactory(boundary: Boundary) {
           }, [sessionId])
           if (!sessionId || !sessionPattern.test(sessionId)) return null
           const needsInput = status === 'waiting_input' || status === 'waiting_authorization'
-          return action(needsInput ? '任务待处理' : title, () => {
+          if (!needsInput) return null
+          return action(title, () => {
             if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) ctx.sidebarRight.openTab(id)
-          }, false, needsInput ? 'outline' : 'toolbar')
+          })
         }
         function Panel({ sessionId, useTabInfo }: TabSeat) {
           const { tab } = useTabInfo()

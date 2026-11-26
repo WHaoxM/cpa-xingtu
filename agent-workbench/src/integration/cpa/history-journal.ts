@@ -226,11 +226,11 @@ export function createHistoryJournal(
     }
   }
 
-  async function submit(sessionId: string, key: string, message: string, fileIds: string[], mode: string, planMode: boolean, signal?: AbortSignal) {
+  async function submit(sessionId: string, key: string, message: string, fileIds: string[], mode: string, signal?: AbortSignal) {
     if (sending.has(sessionId)) throw new Error('本会话正在确认上一次发送，请稍等。')
     sending.add(sessionId)
     try {
-      await submitOnce(sessionId, key, message, fileIds, mode, planMode, signal)
+      await submitOnce(sessionId, key, message, fileIds, mode, signal)
     } finally {
       sending.delete(sessionId)
     }
@@ -257,12 +257,12 @@ export function createHistoryJournal(
       : '已核对原消息被接收，本次没有新增消息。请查看会话记录，勿重复发送。')
   }
 
-  async function submitOnce(sessionId: string, key: string, message: string, fileIds: string[], mode: string, planMode: boolean, signal?: AbortSignal) {
+  async function submitOnce(sessionId: string, key: string, message: string, fileIds: string[], mode: string, signal?: AbortSignal) {
     const requests = submitted.get(sessionId) ?? new Map<string, Pending>()
     submitted.set(sessionId, requests)
     const matches = (item: Pending) => item.input.message === message &&
       JSON.stringify(item.input.attachment_ids) === JSON.stringify(fileIds) &&
-      item.mode === mode && item.input.settings.plan_mode === planMode
+      item.mode === mode
     signal?.throwIfAborted()
     const unresolved = unconfirmed.get(sessionId)
     if (unresolved) {
@@ -293,7 +293,7 @@ export function createHistoryJournal(
     }
     const input = existing?.input ?? {
       message, attachment_ids: fileIds, expected_revision: snapshot!.task.revision,
-      settings: { conversation_profile: 'unified-v1' as const, plan_mode: planMode },
+      settings: { conversation_profile: 'unified-v1' as const, plan_mode: false },
     }
     let binding: ComposerBinding | undefined
     if (!existing && fileIds.length) {

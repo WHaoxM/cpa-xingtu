@@ -91,7 +91,6 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
   const runListeners = new Set<() => void>()
   const progressBySession = new Map<string, { runId: string; cursor: number; message: string }>()
   const progressListeners = new Map<string, Set<() => void>>()
-  const planReviewSessions = new Set<string>()
   const catalogTitles = new Map<string, string>()
   const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt, rpcIdFor, throughSeq) => {
     queue.observe(session, snapshot, rpcIdFor, throughSeq)
@@ -256,8 +255,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         await verifyOwner()
         resourceHandoff.assertPromptAllowed(sessionId)
         upload.assertReady(sessionId, body.files)
-        await journal.submit(sessionId, options.requestId, body.message, body.files, options.mode,
-          planReviewSessions.has(sessionId), signal)
+        await journal.submit(sessionId, options.requestId, body.message, body.files, options.mode, signal)
         return ok({ accepted: true })
       }
       if (endpoint === 'session/cancel') {
@@ -365,11 +363,6 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         listeners.delete(listener)
         if (!listeners.size) progressListeners.delete(sessionId)
       }
-    },
-    planReviewEnabled: (sessionId: string) => planReviewSessions.has(sessionId),
-    setPlanReview(sessionId: string, enabled: boolean) {
-      if (enabled) planReviewSessions.add(sessionKey(sessionId))
-      else planReviewSessions.delete(sessionKey(sessionId))
     },
   }
 }
