@@ -130,9 +130,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
   }
   async function* access(signal: AbortSignal) {
     await verifyOwner()
-    const sessions = await cpaWorkbenchApi.listSessions()
     signal.throwIfAborted()
-    for (const row of sessions) remember(sessionKey(row.session_id))
     const sent = new Set(owned)
     yield {
       type: 'baseline', owner: false,
@@ -198,23 +196,25 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       }
       if (endpoint === 'session/list') {
         await verifyOwner()
-        const sessions = await cpaWorkbenchApi.listSessions()
+        const sessions = await cpaWorkbenchApi.listSessions(signal)
+        await verifyOwner()
         signal?.throwIfAborted()
         const inList = !initialSession || sessions.some(session => session.session_id === initialSession)
         const visible = sessions.map(session => {
-            remember(sessionKey(session.session_id))
-            const updatedAt = Date.parse(session.updated_at ?? session.created_at ?? '')
-            return {
-              sessionId: session.session_id,
-              updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
-              blank: session.message_count === 0 && !session.title,
-              running: observations.get(session.session_id)?.running ?? false,
-              agentAvailable: false,
-              ...(session.title ? {
-                projections: { kind: 'cached', asOfSeq: -1, values: { title: session.title } },
-              } : {}),
-            }
+          const id = sessionKey(session.session_id)
+          const updatedAt = Date.parse(session.updated_at || session.created_at)
+          return {
+            sessionId: id,
+            updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
+            blank: session.blank,
+            running: observations.get(id)?.running ?? false,
+            agentAvailable: false,
+            ...(session.title ? {
+              projections: { kind: 'cached', asOfSeq: -1, values: { title: session.title } },
+            } : {}),
+          }
           })
+        for (const session of visible) remember(session.sessionId)
         return ok({ items: inList ? visible : [
           ...visible,
           { sessionId: initialSession, updatedAt: 0, blank: false, running: false, agentAvailable: false },

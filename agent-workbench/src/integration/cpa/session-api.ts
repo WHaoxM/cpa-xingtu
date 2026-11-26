@@ -1,7 +1,6 @@
 import type {
   AgentHistoryMessage,
   AgentSessionCreateData,
-  AgentSessionListItem,
 } from '../../../../src/api/agent'
 import { httpGet, httpPost, httpSend } from '../../../../src/api/adapters/httpAdapter'
 import {
@@ -42,6 +41,16 @@ export type CareerAnalysis = {
 
 export type CareerAnalysisPage = { items: CareerAnalysis[]; has_more: boolean }
 
+type SessionCatalogRow = {
+  session_id: string
+  title: string
+  blank: boolean
+  created_at: string
+  updated_at: string
+}
+
+type SessionCatalogPage = { sessions: SessionCatalogRow[]; next_before_session_id: string | null }
+
 type HistoryWindow = {
   start: number
   end: number
@@ -76,12 +85,27 @@ function requireOperationKey(key: string) {
 
 /** Every request uses the site's existing authenticated/CSRF-aware adapter. */
 export const cpaWorkbenchApi = {
-  async listSessions(limit = 40) {
+  async listSessions(signal?: AbortSignal) {
     requireHttp()
-    const page = readData(await httpGet<{ sessions: AgentSessionListItem[] }>('/api/agent/sessions', { limit }))
-    return page.sessions.map(({ session_id, title, preview, status, created_at, updated_at, message_count }) => ({
-      session_id, title, preview, status, created_at, updated_at, message_count,
-    }))
+    const sessions = new Map<string, SessionCatalogRow>()
+    let before: string | null = null
+    do {
+      signal?.throwIfAborted()
+      const page: SessionCatalogPage = readData(await httpGet<SessionCatalogPage>('/api/agent/sessions', {
+        view: 'workbench', limit: 100, before_session_id: before ?? undefined,
+      }))
+      signal?.throwIfAborted()
+      for (const session of page.sessions) {
+        if (sessions.has(session.session_id)) throw new Error('会话目录分页重复，请刷新列表。')
+        sessions.set(session.session_id, session)
+      }
+      const next = page.next_before_session_id
+      if (next !== null && (!next || next !== page.sessions[page.sessions.length - 1]?.session_id)) {
+        throw new Error('服务未返回可确认的会话目录边界。')
+      }
+      before = next
+    } while (before !== null)
+    return [...sessions.values()]
   },
 
   async createSession() {
