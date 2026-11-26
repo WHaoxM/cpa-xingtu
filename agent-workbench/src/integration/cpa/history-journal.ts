@@ -1,6 +1,7 @@
 import { cpaWorkbenchApi, followWorkbenchSession } from './session-api'
 import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
 import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
+import { ApiError } from '../../../../src/api/types'
 
 type History = Awaited<ReturnType<typeof cpaWorkbenchApi.readHistory>>
 type Message = History['messages'][number]
@@ -135,6 +136,8 @@ function previewAnchor(snapshot: ConversationInputReceipt, tail: Group | undefin
 type ComposerBinding = { ids: string[]; revision: number }
 type Pending = {
   key: string
+  echoKey: string
+  mode: string
   input: ConversationInputBody
   binding?: ComposerBinding
   prepared?: Promise<ConversationInputBody>
@@ -169,6 +172,8 @@ export function createHistoryJournal(
   progress: (sessionId: string, runId: string, cursor: number, message: string) => void,
 ) {
   const submitted = new Map<string, Map<string, Pending>>()
+  const unconfirmed = new Map<string, Pending>()
+  const sending = new Set<string>()
   const listeners = new Map<string, Set<() => void>>()
   const refreshGeneration = new Map<string, number>()
 
@@ -197,12 +202,12 @@ export function createHistoryJournal(
   }
 
   function admitted(sessionId: string, runId: string) {
-    return [...(submitted.get(sessionId)?.values() ?? [])].find(item => item.runId === runId)?.key
+    return [...(submitted.get(sessionId)?.values() ?? [])].find(item => item.runId === runId)?.echoKey
   }
 
   function publishSnapshot(sessionId: string, snapshot: ConversationInputReceipt, throughSeq?: number) {
     const receipts = new Map(
-      [...(submitted.get(sessionId)?.values() ?? [])].flatMap(row => row.inputId ? [[row.inputId, row.key] as const] : []),
+      [...(submitted.get(sessionId)?.values() ?? [])].flatMap(row => row.inputId ? [[row.inputId, row.echoKey] as const] : []),
     )
     observe(sessionId, snapshot, id => receipts.get(id), throughSeq)
   }
@@ -221,17 +226,66 @@ export function createHistoryJournal(
   }
 
   async function submit(sessionId: string, key: string, message: string, fileIds: string[], mode: string, planMode: boolean, signal?: AbortSignal) {
+    if (sending.has(sessionId)) throw new Error('本会话正在确认上一次发送，请稍等。')
+    sending.add(sessionId)
+    try {
+      await submitOnce(sessionId, key, message, fileIds, mode, planMode, signal)
+    } finally {
+      sending.delete(sessionId)
+    }
+  }
+
+  function confirmSubmission(sessionId: string, pending: Pending, state: ConversationInputReceipt) {
+    const receipt = state.receipt
+    if (!receipt?.input_id) throw new Error('服务未确认输入是否被接收。')
+    pending.inputId = receipt.input_id
+    pending.runId = receipt.run_id
+    unconfirmed.delete(sessionId)
+    publishSnapshot(sessionId, state)
+    wake(sessionId)
+  }
+
+  function avoidLateEcho(state: ConversationInputReceipt) {
+    if (state.receipt?.status === 'queued' &&
+        state.task.inbox?.some(item => item.input_id === state.receipt?.input_id)) return
+    // A recovered input can already be in durable history (or have been
+    // removed). Don't publish a second optimistic echo for a row the native
+    // client is no longer guaranteed to observe as a new event.
+    throw new Error(state.receipt?.status === 'removed'
+      ? '已核对原消息曾被接收，之后已从队列移除。本次没有新增消息。'
+      : '已核对原消息被接收，本次没有新增消息。请查看会话记录，勿重复发送。')
+  }
+
+  async function submitOnce(sessionId: string, key: string, message: string, fileIds: string[], mode: string, planMode: boolean, signal?: AbortSignal) {
     const requests = submitted.get(sessionId) ?? new Map<string, Pending>()
     submitted.set(sessionId, requests)
-    const existing = requests.get(key)
-    if (existing && (existing.input.message !== message ||
-        JSON.stringify(existing.input.attachment_ids) !== JSON.stringify(fileIds))) {
+    const matches = (item: Pending) => item.input.message === message &&
+      JSON.stringify(item.input.attachment_ids) === JSON.stringify(fileIds) &&
+      item.mode === mode && item.input.settings.plan_mode === planMode
+    signal?.throwIfAborted()
+    const unresolved = unconfirmed.get(sessionId)
+    if (unresolved) {
+      const received = await cpaWorkbenchApi.readOperationReceipt(sessionId, unresolved.key)
+      if (received) {
+        if (matches(unresolved)) unresolved.echoKey = key
+        confirmSubmission(sessionId, unresolved, received)
+        if (matches(unresolved)) {
+          avoidLateEcho(received)
+          return
+        }
+        throw new Error('已核对上次消息被接收，本次新内容没有发送。请确认后再次发送。')
+      }
+      if (!matches(unresolved)) {
+        throw new Error('上次发送还未确认。请保留原文字和附件再次发送以核对，或刷新查看会话。')
+      }
+    }
+    const existing = unresolved ?? requests.get(key)
+    if (existing && !matches(existing)) {
       throw new Error('同一发送操作不能替换内容。')
     }
     if (existing?.inputId) return
     signal?.throwIfAborted()
     const snapshot = existing ? undefined : await cpaWorkbenchApi.readInputs(sessionId)
-    if (!existing && requests.has(key)) return submit(sessionId, key, message, fileIds, mode, planMode, signal)
     if (!existing && !Number.isSafeInteger(snapshot?.task?.revision)) throw new Error('未能确认会话版本，未发送。')
     if (!existing && mode === 'steer' && snapshot?.task?.active_run_id) {
       throw new Error('星途当前运行不支持立即改向；请选择排队或先停止任务。')
@@ -247,8 +301,9 @@ export function createHistoryJournal(
       if (ids.length > 8) throw new Error('待发送附件超过 8 份；请先清理原有草稿或减少所选附件。')
       if (ids.length !== composerIds.length) binding = { ids, revision: input.expected_revision }
     }
-    const pending: Pending = existing ?? { key, input, binding }
-    requests.set(key, pending)
+    const pending: Pending = existing ?? { key, echoKey: key, mode, input, binding }
+    pending.echoKey = key
+    requests.set(pending.key, pending)
     signal?.throwIfAborted()
     // Save the composer selection once, then freeze the input body. The owner
     // may already have a separate draft: those files stay selected there, but
@@ -259,12 +314,42 @@ export function createHistoryJournal(
     })
     const prepared = await pending.prepared
     signal?.throwIfAborted()
-    const response = await cpaWorkbenchApi.submit(sessionId, prepared, key)
-    if (!response.receipt?.input_id) throw new Error('尚不能确认输入是否被接收，请先重读会话，不要盲目重发。')
-    pending.inputId = response.receipt.input_id
-    pending.runId = response.receipt.run_id
-    publishSnapshot(sessionId, response)
-    wake(sessionId)
+    let state: ConversationInputReceipt
+    let recovered = false
+    try {
+      state = await cpaWorkbenchApi.submit(sessionId, prepared, pending.key)
+      if (!state.receipt?.input_id) throw new Error('接收响应没有输入身份。')
+    } catch (error) {
+      if (error instanceof ApiError && [400, 401, 403, 409].includes(error.status)) {
+        // On a first attempt the server definitively refused this body. If
+        // an earlier response was lost, check the same key even on conflict.
+        if (!unresolved) {
+          requests.delete(pending.key)
+          throw error
+        }
+        const previouslyReceived = await cpaWorkbenchApi.readOperationReceipt(sessionId, pending.key)
+        if (!previouslyReceived) {
+          if (error.status === 400 || error.status === 409) {
+            unconfirmed.delete(sessionId)
+            requests.delete(pending.key)
+          }
+          throw error
+        }
+        state = previouslyReceived
+        recovered = true
+      } else {
+        unconfirmed.set(sessionId, pending)
+        const received = await cpaWorkbenchApi.readOperationReceipt(sessionId, pending.key).catch(() => null)
+        if (!received) {
+          wake(sessionId)
+          throw new Error('未能确认发送结果。再次发送相同文字和附件会核对同一次操作，不会另开一次。')
+        }
+        state = received
+        recovered = true
+      }
+    }
+    confirmSubmission(sessionId, pending, state)
+    if (recovered) avoidLateEcho(state)
   }
 
   async function prepareInput(sessionId: string, pending: Pending): Promise<ConversationInputBody> {

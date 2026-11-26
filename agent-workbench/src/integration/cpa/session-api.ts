@@ -23,7 +23,7 @@ import {
 } from '../../../../src/api/agentTask'
 import { getAgentFileEvents, uploadAgentFile, type AgentFileMeta } from '../../../../src/api/agentMedia'
 import { getApiMode } from '../../../../src/api/config'
-import type { ApiEnvelope } from '../../../../src/api/types'
+import { ApiError, type ApiEnvelope } from '../../../../src/api/types'
 import { toWorkbenchEvent, type WorkbenchEvent } from './public-events'
 
 export type CareerAnalysis = {
@@ -130,6 +130,23 @@ export const cpaWorkbenchApi = {
     )).receipt
     if (receipt?.input_id !== inputId) throw new Error('输入接收记录与当前请求不一致。')
     return receipt
+  },
+
+  async readOperationReceipt(sessionId: string, key: string) {
+    requireHttp()
+    const sid = requireId(sessionId)
+    try {
+      const state = readData(await httpGet<ConversationInputReceipt>(
+        `/api/agent/session/${sid}/inputs`, undefined,
+        { 'Idempotency-Key': requireOperationKey(key), 'Cache-Control': 'no-cache' },
+      ))
+      if (!state.receipt?.input_id) throw new Error('服务未确认原发送操作的接收记录。')
+      return state
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404 && error.body && typeof error.body === 'object' &&
+          'code' in error.body && error.body.code === 'INPUT_RECEIPT_NOT_FOUND') return null
+      throw error
+    }
   },
 
   async readHistory(sessionId: string, before?: Pick<HistoryWindow, 'before_message_id' | 'before_position'>) {

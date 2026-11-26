@@ -55,10 +55,10 @@ async function parse<T>(res: Response): Promise<ApiEnvelope<T>> {
   return (body ?? { success: true }) as ApiEnvelope<T>
 }
 
-export async function httpGet<T = unknown>(path: string, query?: Query): Promise<ApiEnvelope<T>> {
+export async function httpGet<T = unknown>(path: string, query?: Query, extraHeaders?: Record<string, string>): Promise<ApiEnvelope<T>> {
   const res = await fetchJson(buildUrl(path, query), {
     method: 'GET',
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...extraHeaders },
   })
   return parse<T>(res)
 }
