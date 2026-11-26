@@ -232,13 +232,22 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       if (endpoint === 'session/create') {
         await verifyOwner()
         const options = requestArg(args)
-        if (options.cwd !== undefined || options.workspaceId !== undefined || options.agentPreset !== undefined) {
-          return denied('星途会话不使用本机目录或额外的智能体预设。')
-        }
-        const created = await cpaWorkbenchApi.createSession()
-        remember(sessionKey(created.session_id))
+        if (Object.keys(options).length !== 0) return denied('星途会话不使用本机目录、现有会话或额外的智能体预设。')
         signal?.throwIfAborted()
-        return ok({ sessionId: created.session_id })
+        const created = await cpaWorkbenchApi.createSession()
+        await verifyOwner()
+        signal?.throwIfAborted()
+        if (created.student_id !== ownerId) return denied('没有找到当前账号的新会话。')
+        const id = sessionKey(created.session_id)
+        remember(id)
+        return ok({ sessionId: id })
+      }
+      if (endpoint === 'workspace/initializeDefault') {
+        noArgs(args)
+        await verifyOwner()
+        signal?.throwIfAborted()
+        // CPA sessions are ungrouped and have no Host working directory.
+        return ok(undefined)
       }
       if (endpoint === 'session/page') {
         const options = requestArg(args)
