@@ -295,7 +295,7 @@ export function createHistoryJournal(
         .filter(group => (group.rows[0]?.event.seq ?? Number.MAX_SAFE_INTEGER) <= cutoff)
       groups = [...current, ...groups]
       if (window.window.start === 0 || groups.length >= maxMessages || !window.window.before_message_id) break
-      const previous = await cpaWorkbenchApi.readHistory(sessionId, window.window.before_message_id)
+      const previous = await cpaWorkbenchApi.readHistory(sessionId, window.window)
       if (previous.window.end !== window.window.start || !previous.messages.length) {
         throw new Error('读取较早消息时，历史窗口已变化。请重新打开会话。')
       }

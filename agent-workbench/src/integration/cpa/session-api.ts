@@ -56,6 +56,7 @@ type HistoryWindow = {
   end: number
   preceding_assistants: number
   before_message_id: string | null
+  before_position?: number | null
 }
 
 type HistoryAttachment =
@@ -131,11 +132,14 @@ export const cpaWorkbenchApi = {
     return receipt
   },
 
-  async readHistory(sessionId: string, before?: string) {
+  async readHistory(sessionId: string, before?: Pick<HistoryWindow, 'before_message_id' | 'before_position'>) {
     requireHttp()
     const sid = requireId(sessionId)
     const page = readData(await httpGet<{ messages: WorkbenchHistoryMessage[]; history_window: HistoryWindow }>(
-      `/api/agent/session/${sid}/history`, { limit: 100, view: 'window', before_message_id: before },
+      `/api/agent/session/${sid}/history`, {
+        limit: 100, view: 'window', before_message_id: before?.before_message_id,
+        before_position: before?.before_position,
+      },
     ))
     const window = page.history_window
     if (!window || !Number.isSafeInteger(window.start) || !Number.isSafeInteger(window.end) ||
@@ -157,6 +161,11 @@ export const cpaWorkbenchApi = {
     })
     if ((window.start === 0 ? null : messages[0]?.messageId) !== window.before_message_id) {
       throw new Error('服务返回的历史分页标记不一致。')
+    }
+    const position = window.before_position
+    if (position !== undefined && (window.start === 0 ? position !== null
+      : typeof position !== 'number' || !Number.isSafeInteger(position) || position <= 0)) {
+      throw new Error('服务未返回可确认的历史分页位置。')
     }
     return { messages, window }
   },
