@@ -3,6 +3,7 @@ import { UserRole } from '../../../src/types/user'
 import { makeCpaBridge } from '../integration/cpa/connection'
 import { cpaWorkbenchApi } from '../integration/cpa/session-api'
 import { workbenchExtensionId, createWorkbenchFactory } from './workbench-extension'
+import { readWorkbenchReference } from './site-handoff'
 
 type BootRow = { id: string; url: string }
 type WorkbenchWindow = Window & {
@@ -57,7 +58,14 @@ async function start() {
   // explicitly if this is opened as an anonymous or unavailable session.
   const account = await currentAccount()
   if (account.role !== UserRole.STUDENT) throw new Error('此入口仅对星途学生账号开放。')
-  const requested = new URLSearchParams(location.search).get('session_id')
+  const params = new URLSearchParams(location.search)
+  const requested = params.get('session_id')
+  const one = (name: string) => {
+    const values = params.getAll(name)
+    return values.length > 1 ? values : values[0]
+  }
+  const reference = readWorkbenchReference(one('task_id'), one('resource_uri'))
+  if (reference === null) throw new Error('业务资料链接无效。')
   let initialSession: string | undefined
   if (requested) {
     if (!/^session_[A-Za-z\d_-]{1,96}$/.test(requested)) throw new Error('会话标识错误。')
@@ -78,7 +86,7 @@ async function start() {
   if (app.__DSH_TRANSPORT__ !== undefined || app.__DSH_FILE_UPLOAD__ !== undefined) {
     throw new Error('工作台传输已重复初始化。')
   }
-  const bridge = makeCpaBridge(account.id, initialSession)
+  const bridge = makeCpaBridge(account.id, initialSession, reference)
   app.__DSH_TRANSPORT__ = {
     rpc: bridge.rpc,
     loadBundle: createStaticBundleLoader(graph.entries),

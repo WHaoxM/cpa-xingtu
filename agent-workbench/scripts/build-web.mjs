@@ -20,6 +20,7 @@ const extensionId = '@cpa/harness-workbench'
 const featureStyles = [
   ['features/deliverables', 'career-panel.css'],
   ['features/execution', 'run-panel.css'],
+  ['features/resources', 'reference-dock.css'],
 ]
 const bootstrap = '@deepseek-ai/dsh-client-modules'
 const dist = join(project, 'dist')

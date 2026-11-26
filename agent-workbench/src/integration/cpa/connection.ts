@@ -1,6 +1,8 @@
 import { currentAccount } from '../../../../src/api/auth'
 import { createAttachmentUpload } from './attachment-upload'
 import { controlsFor } from './execution'
+import { createResourceHandoff } from './resource-handoff'
+import type { WorkbenchReference } from '../../app/site-handoff'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
 import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
@@ -68,11 +70,12 @@ const grantFor = (id: string) => ({
  * to an upstream Host, its cookie, a shell or an API endpoint derived from RPC
  * input. A CPA account is required on each fresh generation.
  */
-export function makeCpaBridge(ownerId: string, initialSession?: string) {
+export function makeCpaBridge(ownerId: string, initialSession?: string, reference?: WorkbenchReference) {
   const verifyOwner = async () => {
     if ((await currentAccount()).id !== ownerId) throw new Error('星途登录账号已改变，请刷新工作台。')
   }
   const upload = createAttachmentUpload(verifyOwner)
+  const resourceHandoff = createResourceHandoff(reference, initialSession, verifyOwner, sid => { journal.refresh(sid) })
   type PublicRun = { running: boolean; activeId?: string; status?: string; version?: number; plan?: number; error?: string }
   const observations = new Map<string, PublicRun>()
   const runListeners = new Set<() => void>()
@@ -80,6 +83,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
   const progressListeners = new Map<string, Set<() => void>>()
   const planReviewSessions = new Set<string>()
   const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt) => {
+    resourceHandoff.observe(session, snapshot)
     const before = observations.get(session)
     const activeId = snapshot.task?.active_run_id || undefined
     const status = snapshot.run?.status ?? snapshot.task?.active_run_status
@@ -233,6 +237,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
         }
         const body = promptContent(options.content)
         await verifyOwner()
+        resourceHandoff.assertPromptAllowed(sessionId)
         upload.assertReady(sessionId, body.files)
         await journal.submit(sessionId, options.requestId, body.message, body.files, options.mode,
           planReviewSessions.has(sessionId), signal)
@@ -311,7 +316,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string) {
   }
 
   return {
-    rpc, fileUpload: { fetch: upload.fetch }, verifyOwner, watchRun,
+    rpc, fileUpload: { fetch: upload.fetch }, verifyOwner, watchRun, resourceHandoff,
     hasSession: (sessionId: string) => owned.has(sessionId),
     runStatus: (sessionId: string) => observations.get(sessionId)?.status,
     progressFor: (sessionId: string, runId: string) => {

@@ -1,5 +1,6 @@
 import { createCareerDeliverablesFactory } from '../features/deliverables/career-panel'
 import { createExecutionFactory } from '../features/execution/run-panel'
+import { registerReferenceDock } from '../features/resources/reference-dock'
 import type { makeCpaBridge } from '../integration/cpa/connection'
 import type { ReactRuntime, SlotContext } from '../integration/harness/slots'
 import { reflectWorkbenchSelection } from './site-handoff'
@@ -11,7 +12,8 @@ export function createWorkbenchFactory(ownerId: string, bridge: ReturnType<typeo
   const execution = createExecutionFactory(bridge)
   return (require: (id: string) => unknown) => {
     const panels = [career(require), execution(require)]
-    const { createElement: h } = require('react') as ReactRuntime
+    const react = require('react') as ReactRuntime
+    const { createElement: h } = react
     const { Button, IconChevronLeftOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives') as {
       Button: unknown; IconChevronLeftOutlineRegular: unknown
     }
@@ -19,6 +21,8 @@ export function createWorkbenchFactory(ownerId: string, bridge: ReturnType<typeo
       inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiSession'],
       apply(ctx: SlotContext & { uiSession: { adapter: { current: Parameters<typeof reflectWorkbenchSelection>[0] } } }) {
         for (const panel of panels) panel.apply(ctx)
+        registerReferenceDock(ctx, react, Button, bridge.resourceHandoff, id =>
+          ctx.uiSession.adapter.current.getSnapshot().key === id && bridge.hasSession(id))
         ctx.effect(() => reflectWorkbenchSelection(ctx.uiSession.adapter.current, bridge.hasSession), 'CPA route selection')
         const footer = 'sidebar.footer.action'
         ctx.effect(() => ctx.slots.inject(footer, () => ctx.slots.register(

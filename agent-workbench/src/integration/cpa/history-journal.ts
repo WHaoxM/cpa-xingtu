@@ -373,5 +373,5 @@ export function createHistoryJournal(
     }
   }
 
-  return { page, follow, submit }
+  return { page, follow, submit, refresh: (sessionId: string) => { wake(sessionId) } }
 }

@@ -1,6 +1,7 @@
 import type { Router } from 'vue-router'
 import { getApiMode } from '@/api/config'
 import {taskCompanionEnabled} from './taskCompanionFeature'
+import { candidateMode } from '../../agent-workbench/src/app/site-handoff'
 import {
   buildAgentResourceQuery,
   isCareerResourceUri,
@@ -22,7 +23,7 @@ export function openAgentWithResource(
   if (!query) return false
   const supportedTask = reference.kind==='pipeline_task' || (reference.kind==='career_resource' &&
     (reference.uri==='career://me/resume' || /^career:\/\/me\/(explorations|action-plans)\//.test(reference.uri)))
-  if (taskCompanionEnabled && supportedTask && typeof window !== 'undefined') {
+  if (import.meta.env.MODE !== candidateMode && taskCompanionEnabled && supportedTask && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cpa:agent-handoff', {detail:{reference,sessionId}}))
     return true
   }

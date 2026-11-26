@@ -17,6 +17,7 @@ import {
   type ConversationInputBody,
   type ConversationInputReceipt,
   type InteractionAnswer,
+  type TaskReference,
 } from '../../../../src/api/agentTask'
 import { getAgentFileEvents, uploadAgentFile, type AgentFileMeta } from '../../../../src/api/agentMedia'
 import { getApiMode } from '../../../../src/api/config'
@@ -193,6 +194,13 @@ export const cpaWorkbenchApi = {
     return readData(await bindTaskResources(
       sessionId, fileIds.map(file_id => ({ file_id })), revision, requireOperationKey(key), 'composer',
     ))
+  },
+
+  async bindBusinessReference(sessionId: string, ref: Extract<TaskReference, { task_id: string } | { uri: string }>,
+    revision: number, key: string) {
+    requireHttp()
+    requireId(sessionId)
+    return readData(await bindTaskResources(sessionId, [ref], revision, requireOperationKey(key)))
   },
 
   async retryFile(fileId: string) {
