@@ -1,6 +1,7 @@
 import { createCareerDeliverablesFactory } from '../features/deliverables/career-panel'
 import { createExecutionFactory } from '../features/execution/run-panel'
 import { registerReferenceDock } from '../features/resources/reference-dock'
+import { registerWorkbenchBrand } from '../features/branding/mascot'
 import type { makeCpaBridge } from '../integration/cpa/connection'
 import type { ReactRuntime, SlotContext } from '../integration/harness/slots'
 import { reflectWorkbenchSelection } from './site-handoff'
@@ -20,6 +21,7 @@ export function createWorkbenchFactory(ownerId: string, bridge: ReturnType<typeo
     return {
       inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiSession'],
       apply(ctx: SlotContext & { uiSession: { adapter: { current: Parameters<typeof reflectWorkbenchSelection>[0] } } }) {
+        registerWorkbenchBrand(ctx, react)
         for (const panel of panels) panel.apply(ctx)
         registerReferenceDock(ctx, react, Button, bridge.resourceHandoff, id =>
           ctx.uiSession.adapter.current.getSnapshot().key === id && bridge.hasSession(id))

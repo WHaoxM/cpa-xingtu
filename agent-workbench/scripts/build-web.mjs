@@ -18,6 +18,7 @@ const { parseDshClient, parseBootManifest, stripClientSuffix } = await import(
 const { PLATFORM_MODULES } = await import(upstream('packages/client/web/src/platform.ts'))
 const extensionId = '@cpa/harness-workbench'
 const featureStyles = [
+  ['features/branding', 'xingtu-workbench.css', 'mascot.ts'],
   ['features/deliverables', 'career-panel.css'],
   ['features/execution', 'run-panel.css'],
   ['features/resources', 'reference-dock.css'],
@@ -100,14 +101,17 @@ const rows = browserPackages.map(path => {
 // in the original parser queue before handing off to AppWebEntry.
 const extensionInputs = ['app/workbench-extension.ts', 'app/site-handoff.ts', 'integration/harness/slots.ts',
   'features/execution/task-revision.ts']
-for (const [dir, file] of featureStyles) {
+for (const [dir, file, source = file.replace(/\.css$/, '.ts')] of featureStyles) {
   add(file, from(project, `src/${dir}/${file}`))
-  extensionInputs.push(`${dir}/${file}`, `${dir}/${file.replace(/\.css$/, '.ts')}`)
+  extensionInputs.push(`${dir}/${file}`, `${dir}/${source}`)
 }
 rows.push({
   id: extensionId,
   url: 'cpa-entry.js',
-  rev: shortHash(Buffer.concat(extensionInputs.map(path => from(project, `src/${path}`)))),
+  rev: shortHash(Buffer.concat([
+    ...extensionInputs.map(path => from(project, `src/${path}`)),
+    from(site, 'src/assets/animations/robot-idle.json'),
+  ])),
   inject: ['@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-sidebar-right',
     '@deepseek-ai/dsh-client-ui-session', '@deepseek-ai/dsh-client-ui-sidebar'],
   external: ['react', '@deepseek-ai/dsh-client-ui-primitives'],

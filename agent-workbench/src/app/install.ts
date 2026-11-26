@@ -53,6 +53,7 @@ function createStaticBundleLoader(entries: BootRow[]) {
 }
 
 async function start() {
+  document.body.classList.add('cpa-xingtu-workbench')
   // The document is same-origin with the rest of Xingtu. Its static assets
   // convey no authority: use the existing authenticated request and fail
   // explicitly if this is opened as an anonymous or unavailable session.
