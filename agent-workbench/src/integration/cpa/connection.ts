@@ -20,16 +20,22 @@ function untilAborted(signal: AbortSignal) {
   return new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
 }
 
-function readRequestArgs(payload: unknown): readonly unknown[] {
-  if (payload === null || typeof payload !== 'object' || !('args' in payload) || !Array.isArray(payload.args)) {
-    throw new Error('原版工作台操作格式不正确。')
-  }
-  return payload.args
-}
-
 function request(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('原版工作台请求参数无效。')
   return value as Record<string, unknown>
+}
+// Pinned Typert remotes encode arguments by wire name, not position.
+function remoteArgs(payload: unknown) {
+  return request(request(payload).args)
+}
+function noArgs(args: Record<string, unknown>) {
+  if (Object.keys(args).length !== 0) throw new Error('此工作台调用不接受额外参数。')
+}
+function requestArg(args: Record<string, unknown>, wire = 'request') {
+  if (Object.keys(args).length !== 1 || !Object.prototype.hasOwnProperty.call(args, wire)) {
+    throw new Error('原版工作台请求参数无效。')
+  }
+  return request(args[wire])
 }
 function sessionKey(value: unknown) {
   if (typeof value !== 'string' || !/^session_[A-Za-z\d_-]{1,96}$/.test(value)) {
@@ -86,6 +92,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
   const progressBySession = new Map<string, { runId: string; cursor: number; message: string }>()
   const progressListeners = new Map<string, Set<() => void>>()
   const planReviewSessions = new Set<string>()
+  const catalogTitles = new Map<string, string>()
   const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt, rpcIdFor, throughSeq) => {
     queue.observe(session, snapshot, rpcIdFor, throughSeq)
     resourceHandoff.observe(session, snapshot)
@@ -118,7 +125,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     if ((progressBySession.get(session)?.cursor ?? 0) >= cursor) return
     progressBySession.set(session, { runId, cursor, message })
     progressListeners.get(session)?.forEach(listener => listener())
-  })
+  }, session => catalogTitles.get(session))
   if (initialSession) sessionKey(initialSession)
   const owned = new Set<string>()
   if (initialSession) owned.add(initialSession) // independently authorized by the installer
@@ -188,13 +195,15 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     async call(channel: string, endpoint: string, payload: unknown, signal?: AbortSignal) {
       signal?.throwIfAborted()
       if (channel !== '/api') return denied()
-      const args = readRequestArgs(payload)
+      const args = remoteArgs(payload)
       if (endpoint === 'settings/describe') {
+        noArgs(args)
         // No writable Host configuration, model keys or local preferences
         // document are exposed by this carrier. Upstream UI uses its defaults.
         return ok({ writable: false, hasDocument: false, namespaces: [] })
       }
       if (endpoint === 'session/list') {
+        requestArg(args, '_request')
         await verifyOwner()
         const sessions = await cpaWorkbenchApi.listSessions(signal)
         await verifyOwner()
@@ -202,6 +211,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         const inList = !initialSession || sessions.some(session => session.session_id === initialSession)
         const visible = sessions.map(session => {
           const id = sessionKey(session.session_id)
+          if (session.title) catalogTitles.set(id, session.title)
           const updatedAt = Date.parse(session.updated_at || session.created_at)
           return {
             sessionId: id,
@@ -222,7 +232,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       }
       if (endpoint === 'session/create') {
         await verifyOwner()
-        const options = request(args[0])
+        const options = requestArg(args)
         if (options.cwd !== undefined || options.workspaceId !== undefined || options.agentPreset !== undefined) {
           return denied('星途会话不使用本机目录或额外的智能体预设。')
         }
@@ -232,11 +242,11 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         return ok({ sessionId: created.session_id })
       }
       if (endpoint === 'session/page') {
-        const options = request(args[0])
+        const options = requestArg(args)
         return ok(await journal.page(addressKey(options.address), options, signal ?? new AbortController().signal))
       }
       if (endpoint === 'session/prompt') {
-        const options = request(args[0])
+        const options = requestArg(args)
         const sessionId = sessionKey(options.sessionId)
         if (typeof options.requestId !== 'string' || !/^[a-f\d-]{36}$/i.test(options.requestId) ||
             (options.mode !== 'queue' && options.mode !== 'steer')) {
@@ -251,7 +261,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         return ok({ accepted: true })
       }
       if (endpoint === 'session/cancel') {
-        const sessionId = sessionKey(request(args[0]).sessionId)
+        const sessionId = sessionKey(requestArg(args).sessionId)
         await verifyOwner()
         const state = await cpaWorkbenchApi.readInputs(sessionId)
         const run = state.run
@@ -264,7 +274,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         return ok({ accepted: true })
       }
       if (endpoint === 'session/updateQueue') {
-        const options = request(args[0])
+        const options = requestArg(args)
         const sessionId = sessionKey(options.sessionId)
         if (request(options.action).kind === 'steer') {
           return denied('星途不支持立即改向。该条消息仍在待处理队列。')
@@ -279,7 +289,8 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
           journal.refresh(sessionId)
         }
       }
-      if (endpoint === 'workspace/initializeDefault' && args.length <= 1) {
+      if (endpoint === 'workspace/initializeDefault') {
+        noArgs(args)
         // Settings and native folders are not a CPA workspace. Existing
         // sessions appear in the original ungrouped sidebar, not a fake folder.
         return ok(undefined)
@@ -289,15 +300,9 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     async *open(channel: string, endpoint: string, payload: unknown, signal: AbortSignal) {
       signal.throwIfAborted()
       if (channel !== '/api') throw new Error('星途工作台不提供此事件通道。')
-      const args = endpoint === '$events' ? [] : readRequestArgs(payload)
+      const args = remoteArgs(payload)
       if (endpoint === '$events') {
-        // The reserved lifecycle channel sends { args: {} }, not the
-        // positional args array used by generated domain methods.
-        if (payload === null || typeof payload !== 'object' || !('args' in payload) ||
-            payload.args === null || typeof payload.args !== 'object' ||
-            Array.isArray(payload.args) || Object.keys(payload.args).length !== 0) {
-          throw new Error('原版工作台连接请求格式不正确。')
-        }
+        noArgs(args)
         await verifyOwner()
         signal.throwIfAborted()
         // Handshake and display metadata for an in-process browser carrier;
@@ -306,10 +311,11 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         yield* forwardPublicRunStatus(signal)
         return
       } else if (endpoint === 'remoteAccess/follow') {
+        noArgs(args)
         yield* access(signal)
         return
       } else if (endpoint === 'session/follow') {
-        const options = request(args[0])
+        const options = requestArg(args)
         const id = addressKey(options.address)
         for await (const frame of journal.follow(id, options, signal)) {
           if (frame.type === 'snapshot') remember(id)
@@ -317,10 +323,12 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         }
         return
       } else if (endpoint === 'session/control') {
+        noArgs(args)
         await verifyOwner()
         yield* queue.follow(signal)
         return
       } else if (endpoint === 'workspace/follow') {
+        noArgs(args)
         yield { type: 'baseline', value: { items: [], archivedSessionIds: [], pinnedSessionIds: [] } }
       } else {
         throw new Error('此项工作台事件尚未接入星途。')

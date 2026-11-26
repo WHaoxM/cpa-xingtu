@@ -109,7 +109,7 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
     } else {
       rows.push(record(seq++, time, 'step/start', { turn, step: 1 }))
       rows.push(record(seq++, time, 'assistant/message', {
-        turn, step: 1, message: { ...content, source: { kind: 'plugin', plugin: 'cpa-public-history' } }, stream: [],
+        turn, step: 1, message: { ...content, source: { provider: '', model: '' } }, stream: [],
       }, true))
       rows.push(record(seq++, time, 'step/end', { turn, step: 1 }))
       rows.push(record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
@@ -170,6 +170,7 @@ export function createHistoryJournal(
     rpcIdFor: (inputId: string) => string | undefined, throughSeq?: number,
   ) => void,
   progress: (sessionId: string, runId: string, cursor: number, message: string) => void,
+  catalogTitle: (sessionId: string) => string | undefined,
 ) {
   const submitted = new Map<string, Map<string, Pending>>()
   const unconfirmed = new Map<string, Pending>()
@@ -404,6 +405,10 @@ export function createHistoryJournal(
     const inputs = await cpaWorkbenchApi.readInputs(sessionId)
     signal.throwIfAborted()
     publishSnapshot(sessionId, inputs, watermark)
+    const userMessages = history.messages.filter(message => message.role === 'user' && !RUN_CONTROL_ID.test(message.messageId))
+    const title = catalogTitle(sessionId) ??
+      (history.window.start === 0 ? userMessages[0]?.content.trim().replace(/\s+/g, ' ').slice(0, 36) : undefined)
+    const lastPrompt = last(userMessages)
     yield {
       type: 'snapshot',
       header: { version: 4, id: sessionId, createdAt: timeOf(history.messages[0]?.timestamp), isSeeded: false },
@@ -412,7 +417,10 @@ export function createHistoryJournal(
       hasMore: (records[0]?.ordinal ?? 0) > 0,
       projections: {
         asOfSeq: watermark,
-        values: { sessionListMetadata: { blank: !tail, lastPromptAt: null } },
+        values: {
+          ...(title ? { title } : {}),
+          sessionListMetadata: { blank: !tail, lastPromptAt: lastPrompt ? timeOf(lastPrompt.timestamp) || null : null },
+        },
       },
       assistantStream: { revision: 0 },
     }
