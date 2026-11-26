@@ -2,6 +2,7 @@ import { createCareerDeliverablesFactory } from '../features/deliverables/career
 import { createExecutionFactory } from '../features/execution/run-panel'
 import { registerReferenceDock } from '../features/resources/reference-dock'
 import { registerWorkbenchBrand } from '../features/branding/mascot'
+import { makeGlowCloud } from '../features/branding/glow-cloud'
 import type { makeCpaBridge } from '../integration/cpa/connection'
 import type { ReactRuntime, SlotContext } from '../integration/harness/slots'
 import { reflectWorkbenchSelection } from './site-handoff'
@@ -15,6 +16,7 @@ export function createWorkbenchFactory(ownerId: string, bridge: ReturnType<typeo
     const panels = [career(require), execution(require)]
     const react = require('react') as ReactRuntime
     const { createElement: h } = react
+    const WelcomeSprite = makeGlowCloud(react)
     const { Button, IconChevronLeftOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives') as {
       Button: unknown; IconChevronLeftOutlineRegular: unknown
     }
@@ -22,6 +24,10 @@ export function createWorkbenchFactory(ownerId: string, bridge: ReturnType<typeo
       inject: ['slots', 'sidebarRightTabs', 'sidebarRight', 'uiSession'],
       apply(ctx: SlotContext & { uiSession: { adapter: { current: Parameters<typeof reflectWorkbenchSelection>[0] } } }) {
         registerWorkbenchBrand(ctx, react)
+        const welcomeMark = 'conversation.hero.brand.mark'
+        ctx.effect(() => ctx.slots.inject(welcomeMark, () => ctx.slots.register(
+          { name: welcomeMark, id: 'cpa-glow-cloud' }, WelcomeSprite,
+        )), 'Xingtu welcome sprite')
         for (const panel of panels) panel.apply(ctx)
         registerReferenceDock(ctx, react, Button, bridge.resourceHandoff, id =>
           ctx.uiSession.adapter.current.getSnapshot().key === id && bridge.hasSession(id))

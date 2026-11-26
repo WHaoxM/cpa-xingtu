@@ -1,0 +1,44 @@
+/* Transparent hero mark, using the original cloud's gradient and shade channels. */
+.cpa-hero-cloud {
+  --ui-glw-white: #fffdf8;
+  --ui-glw-rim: #fff0d7;
+  --ui-glw-body-1: #be4732;
+  --ui-glw-body-2: #de704e;
+  --ui-glw-body-3: #f7ad77;
+  --ui-glw-eye: #fff0cf;
+  --ui-glw-eye-shade: #9a311d42;
+  --ui-glw-halo: #e37b5247;
+  --ui-glw-edge: #a83c2952;
+  --ui-glw-shadow: #70270f65;
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  inline-size: clamp(68px, 8vw, 92px);
+  aspect-ratio: 1;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 18px;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.cpa-hero-cloud > svg { display: block; inline-size: 100%; block-size: auto; overflow: visible; pointer-events: none; }
+.cpa-hero-cloud:focus-visible { outline: 2px solid var(--cpa-focus); outline-offset: -4px; }
+.cpa-hero-cloud .ui-glw__halo { fill: var(--ui-glw-halo); }
+.cpa-hero-cloud .ui-glw__edge { fill: var(--ui-glw-edge); }
+.cpa-hero-cloud .ui-glw__shadow { fill: var(--ui-glw-shadow); }
+.cpa-hero-cloud .ui-glw__eye-shade { stroke: var(--ui-glw-eye-shade); }
+
+body[data-ds-dark-theme] .cpa-hero-cloud {
+  --ui-glw-rim: #ffdcaf;
+  --ui-glw-body-1: #bf553f;
+  --ui-glw-body-2: #df8057;
+  --ui-glw-body-3: #efac74;
+  --ui-glw-halo: #f58a5a45;
+  --ui-glw-edge: #fbad6b42;
+  --ui-glw-shadow: #130b0877;
+}

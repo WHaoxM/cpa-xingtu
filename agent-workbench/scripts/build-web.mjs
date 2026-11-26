@@ -19,6 +19,7 @@ const { PLATFORM_MODULES } = await import(upstream('packages/client/web/src/plat
 const extensionId = '@cpa/harness-workbench'
 const featureStyles = [
   ['features/branding', 'xingtu-workbench.css', 'mascot.ts'],
+  ['features/branding', 'glow-cloud.css'],
   ['features/deliverables', 'career-panel.css'],
   ['features/execution', 'run-panel.css'],
   ['features/resources', 'reference-dock.css'],

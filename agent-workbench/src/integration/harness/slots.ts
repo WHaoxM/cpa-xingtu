@@ -4,6 +4,7 @@ export type ReactRuntime = {
   createElement(type: unknown, props: object | null, ...children: unknown[]): unknown
   useState<T>(initial: T): [T, (set: T | ((old: T) => T)) => void]
   useEffect(effect: () => void | (() => void), dependencies: readonly unknown[]): void
+  useId(): string
   useRef<T>(initial: T): { current: T }
 }
 
