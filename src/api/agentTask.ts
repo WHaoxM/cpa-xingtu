@@ -17,7 +17,8 @@ export type TaskContext = {
   latest_result?:TaskResult
   refs?:({name:string;version:string;status:string}&Partial<{file_id:string;uri:string;task_id:string}>)[]
   composer_files?:{file_id:string;name:string;version:string;status:string}[]
-  inbox?:{input_id:string;message:string;attachment_names:string[];settings:UnifiedTurnOptions}[]
+  inbox?:{input_id:string;message:string;attachment_names:string[];
+    attachment_refs?:{file_id:string;name:string;bytes:number}[];settings:UnifiedTurnOptions}[]
   queue_paused?:boolean
   turns?:{run_id:string;message:string;status:string;reply?:string;created_at:string;has_plan?:boolean;has_reasoning?:boolean;evidence_summary?:TaskResult['evidence_summary']}[]
 }

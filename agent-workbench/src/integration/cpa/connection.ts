@@ -2,6 +2,7 @@ import { currentAccount } from '../../../../src/api/auth'
 import { createAttachmentUpload } from './attachment-upload'
 import { controlsFor } from './execution'
 import { createResourceHandoff } from './resource-handoff'
+import { applyQueueOperation, createQueueProjection, readNativeQueueEdit } from './queue'
 import type { WorkbenchReference } from '../../app/site-handoff'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
@@ -61,7 +62,7 @@ function promptContent(value: unknown) {
 
 const grantFor = (id: string) => ({
   resource: { kind: 'session', id },
-  actions: ['fileUploads/upload', 'session/cancel', 'session/follow', 'session/page', 'session/prompt'],
+  actions: ['fileUploads/upload', 'session/cancel', 'session/follow', 'session/page', 'session/prompt', 'session/updateQueue'],
 })
 
 /**
@@ -75,14 +76,18 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     if ((await currentAccount()).id !== ownerId) throw new Error('星途登录账号已改变，请刷新工作台。')
   }
   const upload = createAttachmentUpload(verifyOwner)
+  const queue = createQueueProjection()
   const resourceHandoff = createResourceHandoff(reference, initialSession, verifyOwner, sid => { journal.refresh(sid) })
-  type PublicRun = { running: boolean; activeId?: string; status?: string; version?: number; plan?: number; error?: string }
+  type PublicRun = {
+    running: boolean; activeId?: string; status?: string; version?: number; plan?: number; error?: string; queueRevision?: number
+  }
   const observations = new Map<string, PublicRun>()
   const runListeners = new Set<() => void>()
   const progressBySession = new Map<string, { runId: string; cursor: number; message: string }>()
   const progressListeners = new Map<string, Set<() => void>>()
   const planReviewSessions = new Set<string>()
-  const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt) => {
+  const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt, rpcIdFor, throughSeq) => {
+    queue.observe(session, snapshot, rpcIdFor, throughSeq)
     resourceHandoff.observe(session, snapshot)
     const before = observations.get(session)
     const activeId = snapshot.task?.active_run_id || undefined
@@ -97,9 +102,11 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       : !activeId ? before?.error : undefined
     const version = snapshot.run?.current_contract_revision
     const plan = snapshot.run?.current_plan_version
-    const next = { running, activeId, error, status, version, plan }
+    const queueRevision = snapshot.task?.inbox?.length || snapshot.task?.queue_paused ? snapshot.task.revision : undefined
+    const next = { running, activeId, error, status, version, plan, queueRevision }
     if (before?.running === running && before.activeId === activeId && before.error === error &&
-        before.status === status && before.version === version && before.plan === plan) return
+        before.status === status && before.version === version && before.plan === plan &&
+        before.queueRevision === queueRevision) return
     observations.set(session, next)
     if ((!running || before?.activeId !== activeId || before?.version !== version) && progressBySession.delete(session)) {
       progressListeners.get(session)?.forEach(listener => listener())
@@ -256,6 +263,22 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
           `harness-cancel-${run.run_id}-${run.current_contract_revision}`)
         return ok({ accepted: true })
       }
+      if (endpoint === 'session/updateQueue') {
+        const options = request(args[0])
+        const sessionId = sessionKey(options.sessionId)
+        if (request(options.action).kind === 'steer') {
+          return denied('星途不支持立即改向。该条消息仍在待处理队列。')
+        }
+        const operation = readNativeQueueEdit(options.itemId, options.action)
+        await verifyOwner()
+        signal?.throwIfAborted()
+        try {
+          await applyQueueOperation(sessionId, operation.revision, operation.intent, signal)
+          return ok({ accepted: true })
+        } finally {
+          journal.refresh(sessionId)
+        }
+      }
       if (endpoint === 'workspace/initializeDefault' && args.length <= 1) {
         // Settings and native folders are not a CPA workspace. Existing
         // sessions appear in the original ungrouped sidebar, not a fake folder.
@@ -294,7 +317,9 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         }
         return
       } else if (endpoint === 'session/control') {
-        yield { type: 'baseline', value: { projections: {} } }
+        await verifyOwner()
+        yield* queue.follow(signal)
+        return
       } else if (endpoint === 'workspace/follow') {
         yield { type: 'baseline', value: { items: [], archivedSessionIds: [], pinnedSessionIds: [] } }
       } else {
@@ -317,6 +342,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
 
   return {
     rpc, fileUpload: { fetch: upload.fetch }, verifyOwner, watchRun, resourceHandoff,
+    refreshSession: (sessionId: string) => journal.refresh(sessionId),
     hasSession: (sessionId: string) => owned.has(sessionId),
     runStatus: (sessionId: string) => observations.get(sessionId)?.status,
     progressFor: (sessionId: string, runId: string) => {

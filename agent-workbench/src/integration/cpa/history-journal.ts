@@ -112,7 +112,10 @@ function sleep(signal: AbortSignal, ms: number) {
 }
 
 export function createHistoryJournal(
-  observe: (sessionId: string, value: ConversationInputReceipt) => void,
+  observe: (
+    sessionId: string, value: ConversationInputReceipt,
+    rpcIdFor: (inputId: string) => string | undefined, throughSeq?: number,
+  ) => void,
   progress: (sessionId: string, runId: string, cursor: number, message: string) => void,
 ) {
   const submitted = new Map<string, Map<string, Pending>>()
@@ -145,6 +148,13 @@ export function createHistoryJournal(
 
   function admitted(sessionId: string, runId: string) {
     return [...(submitted.get(sessionId)?.values() ?? [])].find(item => item.runId === runId)?.key
+  }
+
+  function publishSnapshot(sessionId: string, snapshot: ConversationInputReceipt, throughSeq?: number) {
+    const receipts = new Map(
+      [...(submitted.get(sessionId)?.values() ?? [])].flatMap(row => row.inputId ? [[row.inputId, row.key] as const] : []),
+    )
+    observe(sessionId, snapshot, id => receipts.get(id), throughSeq)
   }
 
   async function reconcileReceipts(sessionId: string, page: History, signal: AbortSignal) {
@@ -203,7 +213,7 @@ export function createHistoryJournal(
     if (!response.receipt?.input_id) throw new Error('尚不能确认输入是否被接收，请先重读会话，不要盲目重发。')
     pending.inputId = response.receipt.input_id
     pending.runId = response.receipt.run_id
-    observe(sessionId, response)
+    publishSnapshot(sessionId, response)
     wake(sessionId)
   }
 
@@ -258,7 +268,7 @@ export function createHistoryJournal(
     let watermark = (tail && last(tail.rows)?.event.seq) ?? -1
     const inputs = await cpaWorkbenchApi.readInputs(sessionId)
     signal.throwIfAborted()
-    observe(sessionId, inputs)
+    publishSnapshot(sessionId, inputs, watermark)
     yield {
       type: 'snapshot',
       header: { version: 4, id: sessionId, createdAt: timeOf(history.messages[0]?.timestamp), isSeeded: false },
@@ -326,7 +336,6 @@ export function createHistoryJournal(
           signal.throwIfAborted()
           if (fatal) throw fatal
           state = snapshot
-          observe(sessionId, snapshot)
           nextRead = performance.now() + nextReadDelay()
           if (fresh.window.end !== history.window.end ||
               last(fresh.messages)?.messageId !== last(history.messages)?.messageId) {
@@ -353,6 +362,7 @@ export function createHistoryJournal(
             history = fresh
           }
           preview?.anchor(previewAnchor(state, tail))
+          publishSnapshot(sessionId, snapshot, watermark)
         }
         const previewStamp = preview?.stamp()
         if (preview) yield* [...preview.flush()]

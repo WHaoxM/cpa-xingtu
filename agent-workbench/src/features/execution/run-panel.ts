@@ -1,6 +1,7 @@
 import type { AgentRunControlSnapshot, RunInteraction } from '../../../../src/api/agentTask'
 import { statusLabel } from '../../../../src/components/agent/agentRunControlModel'
 import { answerExecution, controlExecution, controlsFor, readExecution } from '../../integration/cpa/execution'
+import { applyQueueOperation } from '../../integration/cpa/queue'
 import { registerSessionTab, type ReactRuntime, type SessionSeat, type SlotContext, type TabActions, type TabSeat } from '../../integration/harness/slots'
 
 const id = 'cpa-session-execution'
@@ -10,6 +11,7 @@ type State = Awaited<ReturnType<typeof readExecution>>
 type Boundary = {
   verifyOwner(): Promise<void>
   watchRun(sessionId: string, invalidate: () => void): () => void
+  refreshSession(sessionId: string): void
   runStatus(sessionId: string): string | undefined
   progressFor(sessionId: string, runId: string): string | undefined
   watchProgress(sessionId: string, invalidate: () => void): () => void
@@ -141,7 +143,10 @@ export function createExecutionFactory(boundary: Boundary) {
           actionRequest.current = null
           setBusy(false)
           setConfirm('')
-          if (!operation.signal.aborted) refresh()
+          if (!operation.signal.aborted) {
+            boundary.refreshSession(sessionId)
+            refresh()
+          }
         }
       }
 
@@ -160,6 +165,8 @@ export function createExecutionFactory(boundary: Boundary) {
       const row = state?.pending
       const confirmKey = run && `${run.run_id}:${run.current_contract_revision}`
       const queue = state?.inboxSize ?? 0
+      const queueConfirm = `queue:${state?.taskRevision ?? ''}`
+      const queueActions = state && Number.isSafeInteger(state.taskRevision) && (queue || state.queuePaused) ? state : undefined
       return h('section', { className: 'cpa-run-panel', 'aria-label': '本次会话的任务' },
         h('header', { className: 'cpa-run-actions' }, h('h2', null, title), action('重新读取', refresh, busy, 'ghost')),
         readError ? h('p', { role: 'status' }, '暂时无法核对会话任务。') : null,
@@ -168,6 +175,19 @@ export function createExecutionFactory(boundary: Boundary) {
           ? `${run ? '当前任务' : '最近任务'}：${statusLabel(state.status)}`
           : '当前会话没有任务。') : null,
         queue ? h('p', null, `还有 ${queue} 条消息在队列中。`) : null,
+        queueActions?.queuePaused ? h('p', { role: 'status' }, '队列已停止；待处理消息保留，只有你继续才会准入。') : null,
+        queueActions ? h('div', { className: 'cpa-run-actions', role: 'group', 'aria-label': '队列控制' },
+          queueActions.queuePaused ? action('继续处理队列', () => {
+            void perform(signal => applyQueueOperation(sessionId, queueActions.taskRevision, { action: 'continue' }, signal))
+          }, busy) : null,
+          !queueActions.queuePaused && confirm !== queueConfirm
+            ? action('停止队列', () => { setConfirm(queueConfirm) }, busy) : null,
+          !queueActions.queuePaused && confirm === queueConfirm
+            ? action('确认停止队列及当前任务', () => {
+              void perform(signal => applyQueueOperation(sessionId, queueActions.taskRevision, { action: 'stop' }, signal))
+            }, busy) : null,
+          !queueActions.queuePaused && confirm === queueConfirm ? action('返回', () => { setConfirm('') }, busy, 'ghost') : null,
+        ) : null,
         progress && progress.runId === runId ? h('p', { className: 'cpa-run-secondary', role: 'status' }, progress.message) : null,
         run?.task_contract?.goal ? h('p', null, run.task_contract.goal) : null,
         !row && run && ['waiting_input', 'waiting_authorization'].includes(run.status)

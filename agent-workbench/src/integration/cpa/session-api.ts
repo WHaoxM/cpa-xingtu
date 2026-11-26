@@ -7,6 +7,7 @@ import { httpGet, httpPost, httpSend } from '../../../../src/api/adapters/httpAd
 import {
   answerRunInteraction,
   bindTaskResources,
+  mutateConversationInbox,
   controlAgentRun,
   readConversationInputs,
   readRunInteractions,
@@ -17,6 +18,7 @@ import {
   type ConversationInputBody,
   type ConversationInputReceipt,
   type InteractionAnswer,
+  type InboxMutation,
   type TaskReference,
 } from '../../../../src/api/agentTask'
 import { getAgentFileEvents, uploadAgentFile, type AgentFileMeta } from '../../../../src/api/agentMedia'
@@ -132,6 +134,12 @@ export const cpaWorkbenchApi = {
     requireId(sessionId)
     // A retry uses the same immutable body and key. A reconnect never calls submit.
     return readData(await submitConversationInput(sessionId, input, requireOperationKey(userOperationKey)))
+  },
+
+  async changeInbox(sessionId: string, input: InboxMutation, key: string) {
+    requireHttp()
+    requireId(sessionId)
+    return readData(await mutateConversationInbox(sessionId, input, requireOperationKey(key)))
   },
 
   async readRun(runId: string) {

@@ -35,7 +35,10 @@ export async function readExecution(sessionId: string, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const lastStatus = task.turns?.find(turn => turn.run_id === task.last_run_id)?.status
   const inboxSize = task.inbox?.length ?? 0
-  const baseline = { run: null, status: lastStatus, pending: null, inboxSize }
+  const baseline = {
+    run: null, status: lastStatus, pending: null, inboxSize,
+    queuePaused: task.queue_paused === true, taskRevision: task.revision,
+  }
   if (!task.active_run_id) return baseline
   if (!run || !matchesSession(run, sessionId, task.active_run_id)) {
     throw new Error('当前任务身份尚不能核实。')
