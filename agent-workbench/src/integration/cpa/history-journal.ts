@@ -176,6 +176,7 @@ export function createHistoryJournal(
   ) => void,
   progress: (sessionId: string, runId: string, cursor: number, message: string) => void,
   catalogTitle: (sessionId: string) => string | undefined,
+  projectInteractions: (sessionId: string, snapshot: ConversationInputReceipt, throughSeq: number, signal: AbortSignal) => Promise<void>,
 ) {
   const submitted = new Map<string, Map<string, Pending>>()
   const unconfirmed = new Map<string, Pending>()
@@ -417,6 +418,7 @@ export function createHistoryJournal(
     const inputs = await cpaWorkbenchApi.readInputs(sessionId)
     signal.throwIfAborted()
     publishSnapshot(sessionId, inputs, watermark)
+    await projectInteractions(sessionId, inputs, watermark, signal)
     const userMessages = history.messages.filter(message => message.role === 'user' && !RUN_CONTROL_ID.test(message.messageId))
     const title = catalogTitle(sessionId) ??
       (history.window.start === 0 ? userMessages[0]?.content.trim().replace(/\s+/g, ' ').slice(0, 36) : undefined)
@@ -518,6 +520,7 @@ export function createHistoryJournal(
           }
           preview?.anchor(previewAnchor(state, tail))
           publishSnapshot(sessionId, snapshot, watermark)
+          await projectInteractions(sessionId, snapshot, watermark, signal)
         }
         const previewStamp = preview?.stamp()
         if (preview) yield* [...preview.flush()]

@@ -50,7 +50,7 @@ export async function applyQueueOperation(
   return cpaWorkbenchApi.changeInbox(sessionId, payload, `harness-queue-${digest}`)
 }
 
-function inboxValue(snapshot: ConversationInputReceipt, rpcIdFor: (id: string) => string | undefined) {
+export function inboxValue(snapshot: ConversationInputReceipt, rpcIdFor: (id: string) => string | undefined) {
   const revision = snapshot.task.revision
   const rows: Row[] = []
   for (const item of snapshot.task.inbox ?? []) {
@@ -70,55 +70,4 @@ function inboxValue(snapshot: ConversationInputReceipt, rpcIdFor: (id: string) =
     })
   }
   return { 'next-turn': rows, 'next-step': [] }
-}
-
-type Snapshot = { revision: number; seq: number; signature: string; value: ReturnType<typeof inboxValue> }
-
-/** The original controller's inbox feed, ordered locally without minting durable journal events. */
-export function createQueueProjection() {
-  const latest = new Map<string, Snapshot>()
-  const listeners = new Set<() => void>()
-
-  function observe(sessionId: string, snapshot: ConversationInputReceipt, rpcIdFor: (id: string) => string | undefined, throughSeq?: number) {
-    const revision = snapshot.task?.revision
-    const previous = latest.get(sessionId)
-    if (!Number.isSafeInteger(revision) || revision < 0 || (previous && previous.revision > revision)) return
-    const value = inboxValue(snapshot, rpcIdFor)
-    const signature = JSON.stringify([snapshot.task.queue_paused ?? false, value])
-    const floor = throughSeq ?? -1
-    if (previous?.signature === signature && previous.revision === revision && previous.seq > floor) return
-    // A reopened history cut can clear keys older than it. Order this value
-    // strictly after that cut while never changing the durable message cursor.
-    const seq = Math.max(floor + 1, (previous?.seq ?? -1) + 1)
-    latest.set(sessionId, { revision, seq, signature, value })
-    listeners.forEach(wake => wake())
-  }
-
-  async function* follow(signal: AbortSignal) {
-    const emitted = new Map<string, Snapshot>()
-    const changed = () => [...latest].some(([id, value]) => emitted.get(id) !== value)
-    // Seed nothing at the history cut; carry each queue value/watermark in
-    // its own original SessionControlFrame and continue with replacements.
-    yield { type: 'baseline', value: { projections: {} } }
-    while (!signal.aborted) {
-      for (const [sessionId, snapshot] of latest) {
-        if (signal.aborted) return
-        if (emitted.get(sessionId) === snapshot) continue
-        emitted.set(sessionId, snapshot)
-        yield { type: 'projection', sessionId, key: 'inbox', value: snapshot.value, seq: snapshot.seq }
-      }
-      await new Promise<void>(resolve => {
-        const wake = () => {
-          listeners.delete(wake)
-          signal.removeEventListener('abort', wake)
-          resolve()
-        }
-        listeners.add(wake)
-        signal.addEventListener('abort', wake, { once: true })
-        if (signal.aborted || changed()) wake()
-      })
-    }
-  }
-
-  return { observe, follow }
 }

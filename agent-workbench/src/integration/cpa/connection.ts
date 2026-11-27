@@ -2,7 +2,9 @@ import { currentAccount } from '../../../../src/api/auth'
 import { createAttachmentUpload } from './attachment-upload'
 import { controlsFor } from './execution'
 import { createResourceHandoff } from './resource-handoff'
-import { applyQueueOperation, createQueueProjection, readNativeQueueEdit } from './queue'
+import { applyQueueOperation, inboxValue, readNativeQueueEdit } from './queue'
+import { createSessionProjections } from './session-projections'
+import { answerNativeQuestion, readQuestionProjection } from './questions'
 import type { WorkbenchReference } from '../../app/site-handoff'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
@@ -69,7 +71,7 @@ function promptContent(value: unknown) {
 
 const grantFor = (id: string) => ({
   resource: { kind: 'session', id },
-  actions: ['fileUploads/upload', 'session/cancel', 'session/follow', 'session/page', 'session/prompt', 'session/updateQueue'],
+  actions: ['fileUploads/upload', 'session/cancel', 'session/follow', 'session/page', 'session/prompt', 'session/updateQueue', 'userQuestions/answer'],
 })
 
 /**
@@ -84,7 +86,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
   }
   const upload = createAttachmentUpload(verifyOwner)
   const speech = createSpeechRemote(verifyOwner)
-  const queue = createQueueProjection()
+  const projections = createSessionProjections()
   const resourceHandoff = createResourceHandoff(reference, initialSession, verifyOwner, sid => { journal.refresh(sid) })
   type PublicRun = {
     running: boolean; activeId?: string; status?: string; version?: number; plan?: number; error?: string; queueRevision?: number
@@ -95,7 +97,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
   const progressListeners = new Map<string, Set<() => void>>()
   const catalogTitles = new Map<string, string>()
   const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt, rpcIdFor, throughSeq) => {
-    queue.observe(session, snapshot, rpcIdFor, throughSeq)
+    projections.observe(session, 'inbox', snapshot.task.revision, inboxValue(snapshot, rpcIdFor), throughSeq)
     resourceHandoff.observe(session, snapshot)
     const before = observations.get(session)
     const activeId = snapshot.task?.active_run_id || undefined
@@ -126,7 +128,11 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     if ((progressBySession.get(session)?.cursor ?? 0) >= cursor) return
     progressBySession.set(session, { runId, cursor, message })
     progressListeners.get(session)?.forEach(listener => listener())
-  }, session => catalogTitles.get(session))
+  }, session => catalogTitles.get(session), async (session, snapshot, throughSeq, signal) => {
+    const value = await readQuestionProjection(session, snapshot, signal)
+    signal.throwIfAborted()
+    projections.observe(session, 'userQuestions', snapshot.task.revision, value, throughSeq)
+  })
   if (initialSession) sessionKey(initialSession)
   const owned = new Set<string>()
   if (initialSession) owned.add(initialSession) // independently authorized by the installer
@@ -295,6 +301,20 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
           `harness-cancel-${run.run_id}-${run.current_contract_revision}`)
         return ok({ accepted: true })
       }
+      if (endpoint === 'userQuestions/answer') {
+        if (Object.keys(args).length !== 3 || !('agentId' in args && 'callId' in args && 'answer' in args)) return denied()
+        const sessionId = sessionKey(args.agentId)
+        await verifyOwner()
+        try {
+          await answerNativeQuestion(sessionId, args.callId, args.answer, signal ?? new AbortController().signal)
+          return ok(true)
+        } catch {
+          signal?.throwIfAborted()
+          return denied('未能确认这次回答。请核对最新问题再操作。')
+        } finally {
+          journal.refresh(sessionId)
+        }
+      }
       if (endpoint === 'session/updateQueue') {
         const options = requestArg(args)
         const sessionId = sessionKey(options.sessionId)
@@ -353,7 +373,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       } else if (endpoint === 'session/control') {
         noArgs(args)
         await verifyOwner()
-        yield* queue.follow(signal)
+        yield* projections.follow(signal)
         return
       } else if (endpoint === 'workspace/follow') {
         noArgs(args)

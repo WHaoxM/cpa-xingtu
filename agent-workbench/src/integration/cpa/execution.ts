@@ -1,4 +1,4 @@
-import type { AgentRunControlSnapshot, InteractionAnswer, RunInteraction } from '../../../../src/api/agentTask'
+import type { AgentRunControlSnapshot, ConversationInputReceipt, InteractionAnswer, RunInteraction } from '../../../../src/api/agentTask'
 import { canPauseTask, canResumeTask, canReviseTask, controlRequest } from '../../../../src/components/agent/agentRunControlModel'
 import { cpaWorkbenchApi } from './session-api'
 
@@ -42,8 +42,8 @@ function interactionMatches(row: RunInteraction, run: AgentRunControlSnapshot, s
       run.current_plan.steps.every(step => step.status === 'pending')))
 }
 
-export async function readExecution(sessionId: string, signal?: AbortSignal) {
-  const { task, run } = await cpaWorkbenchApi.readInputs(sessionId)
+export async function readExecution(sessionId: string, signal?: AbortSignal, snapshot?: ConversationInputReceipt) {
+  const { task, run } = snapshot ?? await cpaWorkbenchApi.readInputs(sessionId)
   signal?.throwIfAborted()
   const lastStatus = task.turns?.find(turn => turn.run_id === task.last_run_id)?.status
   const inboxSize = task.inbox?.length ?? 0

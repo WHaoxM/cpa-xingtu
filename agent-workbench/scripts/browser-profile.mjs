@@ -8,7 +8,7 @@ export const browserPackages = [
   'client/ui-layout', 'client/ui-context-menu', 'client/ui-session', 'client/ui-file-drag',
   'client/ui-sidebar', 'client/ui-sidebar-right', 'client/ui-workspace',
   'client/ui-conversation', 'client/ui-input-trigger', 'client/ui-chat',
-  'client/ui-attachment', 'client/ui-tool', 'client/ui-approval', 'client/ui-deliverables',
+  'client/ui-attachment', 'client/ui-tool', 'client/ui-approval', 'client/ui-user-questions', 'client/ui-deliverables',
   'experimental/client-ui-voice-input',
 ]
 
