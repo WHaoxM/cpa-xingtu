@@ -22,3 +22,20 @@ export const optionalUnusedSlots = new Map([
     '@deepseek-ai/dsh-client-ui-plugin-manager', '@deepseek-ai/dsh-client-ui-primitives',
   ])],
 ])
+
+// This carrier keeps the request pending for the same durable Run. The
+// upstream "continued" seat supplies the original answer control, not the
+// upstream timeout semantics. Only adapt its localized status copy.
+export function adaptPendingQuestionCopy(packageId, original) {
+  if (packageId !== '@deepseek-ai/dsh-client-ui-user-questions') return original
+  const waiting = ['等待你的回答', 'Waiting for your answer', '回答を待っています',
+    'Esperando tu respuesta', 'En attente de ta réponse', 'Warte auf deine Antwort',
+    'Ожидается ваш ответ', 'Aguardando sua resposta']
+  let index = 0
+  const changed = original.replace(/("wait\.continued": )"[^"\r\n]*"/g,
+    (match, key) => index < waiting.length ? key + JSON.stringify(waiting[index++]) : match)
+  if (index !== waiting.length || [...original.matchAll(/"wait\.continued": /g)].length !== waiting.length) {
+    throw new Error('Pinned question bundle must have exactly eight wait status dictionaries')
+  }
+  return changed
+}
