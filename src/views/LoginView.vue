@@ -12,7 +12,7 @@ import { isMockMode } from '@/api/config'
 import { ApiError } from '@/api/types'
 import { gsap } from '@/plugins/gsap'
 import showcaseImage from '../../design/login-left-showcase-v1.webp'
-import { candidateMode, workbenchLoginReturn } from '../../agent-workbench/src/app/site-handoff'
+import { workbenchLoginReturn } from '../../agent-workbench/src/app/site-handoff'
 
 const route = useRoute()
 const router = useRouter()
@@ -102,7 +102,7 @@ async function handleSubmit(): Promise<void> {
     }
 
     ElMessage.success(registering.value ? '学生账号已创建并登录。' : '登录成功。')
-    const returnTo = import.meta.env.MODE === candidateMode && userStore.userRole === UserRole.STUDENT
+    const returnTo = userStore.userRole === UserRole.STUDENT
       ? workbenchLoginReturn(route.query.return_to) : undefined
     if (returnTo) await router.replace(returnTo)
     else await router.push('/app/dashboard')

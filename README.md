@@ -34,7 +34,7 @@
 | 学生 | student001 | 123456 |
 | 管理员 | admin001 | 123456 |
 
-> GitHub Pages 默认 **`VITE_API_MODE=mock`**，登录页会显示「演示数据 · 无需后端」，数据走 `public/fixtures/`，不连接后端；若为 Actions 配置 `CPA_BACKEND_API_BASE_URL` 仓库变量，则 Pages 构建切换为 HTTP 模式。
+> GitHub Pages 工作流未配置外部后端时显式使用 Mock 演示；配置 `CPA_BACKEND_API_BASE_URL` 后可供支持跨源的业务页使用。正式 Agent 工作台需要由同一应用来源提供账号、静态工作台和 `/api`，不使用跨源或 Mock 代替。若 Pages 配置了应用来源，平台路由跳转至该来源；不把 Pages 发布视为正式工作台发布。
 > 本地纯演示：`npm run dev:mock`；独立的宿主机后端联调前端：`npm run dev:backend`（仅监听 `127.0.0.1:5174`）。
 
 统一任务侧栏目前为显式联调能力：在 HTTP 模式设置 `VITE_TASK_COMPANION=true`，并连接已迁移到 `0019_conversation_task_context`、运行对应 Celery worker 的后端。Agent 任务控制面板还要求运行 `0021_agent_run_task_contract_control` 迁移；该面板按 run 回读契约/计划版本、暂停/取消/恢复，且仅在保存回执与计划摘要一致时显示已保存成果。默认关闭，不自动迁移正常库或重启共享服务。原 AI 助手／专家与页面设计继续保留；开关不是完整业务验收通过的声明，实际范围见主仓 `docs/reports/2026-10-22-unified-task-orchestration-replay.md`。
@@ -126,8 +126,7 @@ npm run dev:mock
 # 类型检查
 npm run type-check
 
-# 生产构建（Pages 默认 VITE_API_MODE=mock；配置后端 origin 才切换 HTTP；本地须确认没有
-# .env.local 等覆盖文件将模式改回 http）
+# 正常构建：准备锁定 Harness Web 产物后，输出同源 HTTP 站点 dist/
 npm run build
 
 # 预览构建产物
@@ -135,6 +134,8 @@ npm run preview
 ```
 
 常规 `npm run dev` 走 `.env.development` 的 HTTP 配置，会请求本机 `127.0.0.1:5001`；没启动后端时出现接口错误是预期现象。不要复制 `.env.example` 到 `.env.local` 后误以为进入 Mock 模式。
+
+正常构建和 HTTP 开发入口只挂 `/app/student/ai-assistant` 的 Harness 宿主，都会生成浏览器工作台资产。先按 `agent-workbench/upstream.lock.json` 准备干净的上游 checkout：上游 Node 与 pnpm 版本以该提交的 `package.json` 为准，在上游运行 `pnpm install --frozen-lockfile`、`pnpm run build:artifacts`，用 `CPA_HARNESS_SOURCE` 指向该 checkout（默认 `../../Agent/harness` 相对本仓库）。`npm run build-only` 与 `npm run build` 都会校验同一个锁和上游构建记录；`npm run build:demo` 显式保留独立页面的演示数据，不提供虚假的 Agent 会话。普通 `npm run preview` 也可通过 `VITE_API_PROXY_TARGET` 指向隔离后端进行同源验证。
 
 职业分析默认保留原岗位舆图、气泡动效、地图卷轴和侧栏，从现有目录接口读取方向线索；没有可信市场数据时原图表区域明确未就绪，不用演示数字填充。主动进入“探索与实践”才承接“原页内讨论与比较 → 本人确认一周尝试 → 学习中心练习 → 复盘 → 本人决定 → 下一轮”，已有 `exploration_id` 仍可回访。基础探索需 `0016_career_exploration`，原页陪伴另需 `0018_exploration_analysis` 和 `cpa.agent` worker；不应整页挡住尚未升级环境里的原分析。不要为联调自动升级正常库。边界和实际回放从主仓 [`career-analysis.md`](../docs/frontend/cpa-xingtu/pages/career-analysis.md) 接续；Mock 和既有 `artifact_id` 阅读保持独立。
 

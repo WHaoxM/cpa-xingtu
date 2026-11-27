@@ -5,14 +5,12 @@ export type ApiMode = 'mock' | 'http'
  * - `mock`：只读 `public/fixtures` + 本地 stub，不请求后端
  * - `http`：走真实 `/api`（开发联调）
  *
- * 解析顺序：`VITE_API_MODE` → 生产默认 mock → 开发默认 http
+ * 普通构建与开发默认 HTTP；演示必须显式使用 `VITE_API_MODE=mock`。
  */
 export function getApiMode(): ApiMode {
   const raw = String(import.meta.env.VITE_API_MODE ?? '').trim().toLowerCase()
   if (raw === 'mock') return 'mock'
-  if (raw === 'http') return 'http'
-  // Pages / 静态产物未显式配置时，默认 mock，避免空白页去打不存在的后端
-  return import.meta.env.PROD ? 'mock' : 'http'
+  return 'http'
 }
 
 /** 是否处于纯演示 / fixture 模式（不走后端接口） */

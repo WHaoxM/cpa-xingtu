@@ -17,9 +17,9 @@
 
 ## ✅ 已配置
 
-1. `vite.config.ts` — production `base: '/cpa-xingtu/'`
-2. `.env.production` — `VITE_API_MODE=mock`
-3. `.github/workflows/deploy.yml` — 默认 Mock；仅在显式配置后端 origin 后切换 HTTP
+1. `vite.config.ts` — 应用来源用 `base: '/'`；旧 Pages 项目 URL 由站点定向到公开入口
+2. `.env.production` — 普通应用构建使用同源 HTTP
+3. `.github/workflows/deploy.yml` — Pages 工作流仍显式选择 Mock 或独立 HTTP 后端，并按锁构建所需 Web 资产；不代表正式工作台已发布
 4. `public/fixtures/` — 全站演示 JSON
 5. `public/404.html` — SPA 刷新回跳；应恢复原路径、查询参数及锚点
 
@@ -53,21 +53,21 @@ npm run dev:backend
 
 此模式使用正式账号的 CSRF、Cookie、注册/登录与 owner 范围数据；演示账号 `student001/admin001` 不适用。先检查 `http://127.0.0.1:5174/health`，再检查未登录受保护 API 为 401、登录后 `/api/auth/me` 为本人 ID。真实任务须查看后端最终状态，不以页面动画或 HTTP 200 代替。尚未接线的页面可能仍展示 Mock；详见 [README.md](README.md)。
 
-## 原版 Agent 工作台：同源接管候选
+## 原版 Agent 工作台：默认构建和同源服务
 
-以下命令只生成和预览**本地接管候选**，不会修改默认构建、GitHub Pages 发布或正在使用的站点。需要锁定的 Harness 源码和官方构建输入（默认从 CPA 本地工作区的 `../Agent/harness` 复用，或用 `CPA_HARNESS_SOURCE` 指明同一干净提交的绝对路径）。
+以下命令生成**普通的应用部署产物**并可在本机测试，不发布到外部站点。先按 [README](README.md#本地运行)准备锁定的 Harness 源码及上游构建输入；本机可复用干净、已构建的锁定 checkout。
 
 ```powershell
-npm run build:workbench-candidate
+npm run build
 # 先确认此地址是可验收的隔离 CPA 后端，未确认不要对真实账号/库写入
 $env:VITE_API_PROXY_TARGET = 'http://127.0.0.1:5001'
-npm run preview:workbench-candidate
+npm run preview -- --host 127.0.0.1 --port 4174 --strictPort
 # 入口：http://127.0.0.1:4174/app/student/ai-assistant
 ```
 
-- 候选输出为 `agent-workbench/release-candidate/`；每次成功构建替换同一目录。候选中旧 Agent 页面不参与构建；原路由名称、学生守卫和登录仍由站点负责。站点资产与清单内的 `/harness-workbench/` 原版文档同源，未提供用户切换按钮。
-- 发布时，同一个 origin 应同时提供站点、`/harness-workbench/` 和经代理的 `/api`。`/app/…` 直达或刷新回到站点入口；工作台目录的缺失资产返回 404，不落入 SPA fallback；保留仅同源嵌入的头部，`/api` 保留 Cookie/CSRF，SSE 不缓冲。不适用于默认 Mock Pages 或未验证的跨域 Cookie 方案。
-- 真实学生账号、队列与模型就绪后，从候选的正式路径验证登录、会话深链、原版交互和权威状态；通过后再改默认路由及部署。候选命令和开发资源路径不构成正式发布。
+- 输出为站点的 `dist/`；其中 `harness-workbench/` 只包含清单内资产，没有旧 Agent 页面或模式切换。原路由名、登录、学生守卫与业务资料交接仍由站点负责。
+- 发布时，同一个 HTTPS origin 同时提供站点、`/harness-workbench/` 和经代理的 `/api`。`/app/…` 刷新回到站点入口；工作台目录的缺失资产返回 404，不落入 SPA fallback；工作台仅允许同源嵌入，不缓存过时入口；`/api` 保留 Cookie、CSRF、Content-Type 和可信代理协议。对 `text/event-stream` 保持流式传送，不缓冲、不等待整包、不中断正常心跳后续帧（后端发送 `X-Accel-Buffering: no`）。静态 Pages 和外部 API origin 本身不满足这一契约。
+- 新环境需要启用同一版统一会话 API、真实 Harness worker、模型和语音依赖。发布前从实际目标验证登录回跳、原生资产、真实答复和事件流、读回及权威状态。本仓未持有已验证的正式同源代理配置，不能把本机预览或 Pages 绿灯等同发布完成。
 
 ## Pages 接入独立后端
 
@@ -79,6 +79,6 @@ npm run preview:workbench-candidate
 ## 注意事项
 
 - Mock 模式下写操作（收藏、进度、消息已读）不落库，刷新后恢复 fixture
-- 直接打开或刷新 `/cpa-xingtu/app/...` 时，Pages 先返回 `404.html`，再跳回入口并在 Vue Router 启动前恢复原路径、查询参数与锚点；不应落回首页
+- 正常应用来源的 `/app/...` 必须恢复路径和查询参数；旧 Pages 项目域按站点声明先跳公开入口，不能用于证明同源工作台深链
 - 详细 fixture 说明见 `public/fixtures/README.md`
 - 静态 Pages 无法承载 Flask、MySQL、Redis、Neo4j 或 Celery；需要真实服务时单独部署后端并完成安全、数据和任务验收

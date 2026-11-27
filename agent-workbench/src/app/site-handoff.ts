@@ -1,6 +1,5 @@
 import { isCareerResourceUri, isPipelineTaskId, type AgentResourceReference } from '../../../src/composables/agentResourceHandoffContract'
 
-export const candidateMode = 'harness-acceptance'
 export const workbenchRoute = '/app/student/ai-assistant'
 export const workbenchDocument = '/harness-workbench/'
 const selectionKind = 'cpa:harness-session:v1'

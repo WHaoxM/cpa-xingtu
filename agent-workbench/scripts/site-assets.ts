@@ -47,19 +47,17 @@ function serveWorkbench(directory: string) {
   }
 }
 
-export function harnessWorkbenchAssets(candidate: boolean): Plugin {
+export function harnessWorkbenchAssets(): Plugin {
   return {
     name: 'cpa-harness-workbench-assets',
     configureServer(server) {
       server.middlewares.use(serveWorkbench(artifactDir))
     },
     configurePreviewServer(server) {
-      if (candidate) {
-        const root = resolve(server.config.root, server.config.build.outDir, workbenchPrefix)
-        // Before the SPA fallback. Missing workbench files must be 404, not
-        // the Vue document returned as a successful JS or HTML response.
-        server.middlewares.use(serveWorkbench(root))
-      }
+      const root = resolve(server.config.root, server.config.build.outDir, workbenchPrefix)
+      // Before the SPA fallback. Missing workbench files must be 404, not
+      // the Vue document returned as a successful JS or HTML response.
+      server.middlewares.use(serveWorkbench(root))
     },
   }
 }

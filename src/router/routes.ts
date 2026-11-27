@@ -1,7 +1,6 @@
 import type { RouteRecordRaw } from 'vue-router'
 import AppLayout from '@/layouts/AppLayout.vue'
 import { UserRole } from '@/types'
-import { candidateMode } from '../../agent-workbench/src/app/site-handoff'
 
 export const routes: RouteRecordRaw[] = [
   {
@@ -36,12 +35,12 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: 'student/ai-assistant',
-          name: 'student-ai-assistant',
-          component: () => import('@/views/student/AIAssistant.vue'),
-          meta: {
-            title: 'AI 助手', requiresAuth: true, roles: [UserRole.STUDENT], immersive: true,
-            retainWorkbenchDocument: import.meta.env.MODE === candidateMode,
-          },
+        name: 'student-ai-assistant',
+        component: () => import('@/views/student/HarnessWorkbenchHost.vue'),
+        meta: {
+          title: 'AI 助手', requiresAuth: true, roles: [UserRole.STUDENT], immersive: true,
+          retainWorkbenchDocument: true,
+        },
       },
       {
         path: 'student/roles',

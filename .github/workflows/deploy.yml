@@ -24,9 +24,41 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          # Node 22 LTS: GitHub Actions deprecated Node 20 runtime; Vite 7 requires >=22.12
-          node-version: 22
+          # The locked Harness source requires Node >=24.9.
+          node-version: 24
           cache: npm
+
+      - name: Read locked Harness input
+        id: harness
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from 'node:fs'
+          const { repository, commit } = JSON.parse(readFileSync('agent-workbench/upstream.lock.json', 'utf8'))
+          if (repository !== 'https://github.com/deepseek-ai/deepseek-harness.git' || !/^[a-f0-9]{40}$/.test(commit)) {
+            throw new Error('Unrecognized Harness source lock')
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, 'commit=' + commit + '\n')
+          NODE
+
+      - name: Checkout locked Harness
+        uses: actions/checkout@v4
+        with:
+          repository: deepseek-ai/deepseek-harness
+          ref: ${{ steps.harness.outputs.commit }}
+          path: .build-input/deepseek-harness
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          package_json_file: .build-input/deepseek-harness/package.json
+
+      - name: Produce verified upstream Web artifacts
+        working-directory: .build-input/deepseek-harness
+        env:
+          DSH_CLIENT_COMMIT_HASH: ${{ steps.harness.outputs.commit }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:artifacts
 
       - name: Install dependencies
         run: npm ci
@@ -47,6 +79,7 @@ jobs:
 
       - name: Build (backend when configured, otherwise mock demo)
         env:
+          CPA_HARNESS_SOURCE: ${{ github.workspace }}/.build-input/deepseek-harness
           # 未配置外部后端时保持离线演示；仅用公开的 API origin 切换为 HTTP。
           VITE_API_MODE: ${{ vars.CPA_BACKEND_API_BASE_URL != '' && 'http' || 'mock' }}
           VITE_API_BASE_URL: ${{ vars.CPA_BACKEND_API_BASE_URL }}

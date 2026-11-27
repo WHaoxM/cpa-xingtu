@@ -6,7 +6,7 @@ import type { Plugin } from 'vite'
 export const workbenchMount = '/harness-workbench/'
 export const workbenchPrefix = workbenchMount.slice(1)
 export const artifactDir = fileURLToPath(new URL('../dist/', import.meta.url))
-export const candidateOutput = fileURLToPath(new URL('../release-candidate', import.meta.url))
+const releaseOutput = fileURLToPath(new URL('../../dist', import.meta.url))
 const lockFile = fileURLToPath(new URL('../upstream.lock.json', import.meta.url))
 
 const types: Record<string, string> = {
@@ -62,20 +62,20 @@ export function readWorkbenchManifest(root: string): ReadonlySet<string> {
   return files
 }
 
-/** Bundle the exact local artifact into an opt-in, same-origin SPA candidate. */
+/** Include the validated original workbench in the ordinary site build. */
 export function harnessReleaseAssets(): Plugin {
   return {
     name: 'cpa-harness-release-assets',
     apply: 'build',
     configResolved(config) {
-      // This candidate owns only its own replaceable output. Do not let a
+      // This build owns only the site's replaceable dist. Do not let a
       // different --outDir or Windows junction turn the build into cleanup
       // of another site or an existing development environment.
-      const parent = dirname(candidateOutput)
-      if (resolve(config.root, config.build.outDir) !== candidateOutput || realpathSync(parent) !== parent ||
-          (existsSync(candidateOutput) && (lstatSync(candidateOutput).isSymbolicLink() ||
-            realpathSync(candidateOutput) !== candidateOutput))) {
-        throw new Error('Workbench candidate output is not the dedicated project directory')
+      const parent = dirname(releaseOutput)
+      if (resolve(config.root, config.build.outDir) !== releaseOutput || realpathSync(parent) !== parent ||
+          (existsSync(releaseOutput) && (lstatSync(releaseOutput).isSymbolicLink() ||
+            realpathSync(releaseOutput) !== releaseOutput))) {
+        throw new Error('Workbench release output must be the normal site dist directory')
       }
     },
     generateBundle() {
