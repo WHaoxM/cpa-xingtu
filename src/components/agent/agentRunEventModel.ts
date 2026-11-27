@@ -70,8 +70,9 @@ function agentMessage(event: AgentRunEvent): string {
 /** Return the newest user-safe progress message without hard-coding progress phrases. */
 export function latestAgentRunMessage(events: AgentRunEvent[]): string {
   for (let index = events.length - 1; index >= 0; index -= 1) {
-    if (events[index].event_type !== 'run.agent_message') continue
-    const message = agentMessage(events[index])
+    const event = events[index]
+    if (event?.event_type !== 'run.agent_message') continue
+    const message = agentMessage(event)
     if (message) return message
   }
   return ''

@@ -76,7 +76,8 @@ export function useChatAttachments() {
   async function addFiles(
     fileList: FileList | File[],
     opts?: { studentId?: string; sessionId?: string | null; taskContextVersion?:()=>number;
-      onUploaded?:(meta:AgentFileMeta)=>void|Promise<void> },
+      onUploaded?:(meta:AgentFileMeta)=>void|Promise<void>;
+      onDiscardedUpload?:(meta:AgentFileMeta)=>void|Promise<void> },
   ) {
     const files = Array.from(fileList)
     const started = epoch
@@ -110,7 +111,19 @@ export function useChatAttachments() {
           sessionId: opts?.sessionId || undefined,
           taskContextVersion: opts?.taskContextVersion?.(),
         })
-        if (disposed || epoch !== started || !attachments.value.includes(row)) return
+        if (disposed || epoch !== started) return
+        row.fileId = meta.file_id
+        if (!attachments.value.includes(row)) {
+          try { await opts?.onDiscardedUpload?.(meta) }
+          catch (error) {
+            if (!disposed && epoch === started) {
+              row.status = 'error'
+              row.error = error instanceof Error ? error.message : '取消附件选择尚未确认，请重试移除'
+              attachments.value.push(row)
+            }
+          }
+          continue
+        }
         await opts?.onUploaded?.(meta)
         if (disposed || epoch !== started || !attachments.value.includes(row)) return
         // Claude: file_id is assigned even if ingest fails — keep id for diagnostics

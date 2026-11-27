@@ -58,8 +58,9 @@ router.beforeEach(async (to, from, next) => {
 
   // 检查是否已登录
   if (!userStore.isLoggedIn) {
-    const workbenchReturn = to.meta.retainWorkbenchDocument && workbenchLoginReturn(to.fullPath)
-    next(workbenchReturn ? { name: 'login', query: { return_to: workbenchReturn } } : '/login')
+    const workbenchReturn = to.meta.retainWorkbenchDocument === true ? workbenchLoginReturn(to.fullPath) : undefined
+    if (workbenchReturn) next({ name: 'login', query: { return_to: workbenchReturn } })
+    else next('/login')
     return
   }
 
