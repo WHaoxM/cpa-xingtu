@@ -86,7 +86,7 @@ onBeforeUnmount(() => { window.removeEventListener('message', reflect) })
       :src="framePath"
       title="星途 Agent 工作台"
       referrerpolicy="same-origin"
-      allow="clipboard-read 'self'; clipboard-write 'self'"
+      allow="clipboard-read 'self'; clipboard-write 'self'; microphone 'self'"
     />
   </div>
 </template>

@@ -6,6 +6,7 @@ import { applyQueueOperation, createQueueProjection, readNativeQueueEdit } from 
 import type { WorkbenchReference } from '../../app/site-handoff'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
+import { createSpeechRemote } from './speech'
 import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
 
 type Failure = { ok: false; error: { code: string; message: string; details: object } }
@@ -82,6 +83,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     if ((await currentAccount()).id !== ownerId) throw new Error('星途登录账号已改变，请刷新工作台。')
   }
   const upload = createAttachmentUpload(verifyOwner)
+  const speech = createSpeechRemote(verifyOwner)
   const queue = createQueueProjection()
   const resourceHandoff = createResourceHandoff(reference, initialSession, verifyOwner, sid => { journal.refresh(sid) })
   type PublicRun = {
@@ -195,6 +197,19 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       signal?.throwIfAborted()
       if (channel !== '/api') return denied()
       const args = remoteArgs(payload)
+      if (endpoint === 'speech/catalog') {
+        noArgs(args)
+        return ok(await speech.catalog(signal))
+      }
+      if (endpoint === 'speech/transcribe') {
+        try {
+          return ok(await speech.transcribe(requestArg(args), signal))
+        } catch (error) {
+          signal?.throwIfAborted()
+          return { ok: false, error: { code: 'speech/transcription-failed',
+            message: '这段录音暂未识别，请重录。', details: { reason: '这段录音暂未识别，请重录。' } } }
+        }
+      }
       if (endpoint === 'settings/describe') {
         noArgs(args)
         // No writable Host configuration, model keys or local preferences
@@ -308,6 +323,12 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       signal.throwIfAborted()
       if (channel !== '/api') throw new Error('星途工作台不提供此事件通道。')
       const args = remoteArgs(payload)
+      if (endpoint === 'speech/follow') {
+        noArgs(args)
+        yield await speech.catalog(signal)
+        await untilAborted(signal)
+        return
+      }
       if (endpoint === '$events') {
         noArgs(args)
         await verifyOwner()

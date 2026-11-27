@@ -104,10 +104,12 @@ export async function httpSend<T = unknown>(
   body?: unknown,
   query?: Query,
   extraHeaders?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<ApiEnvelope<T>> {
   const csrfToken = await getAccountCsrfToken()
   const res = await fetchJson(buildUrl(path, query), {
     method,
+    signal,
     headers: {
       Accept: 'application/json',
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),

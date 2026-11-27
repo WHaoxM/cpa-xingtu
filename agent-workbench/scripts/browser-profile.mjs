@@ -9,6 +9,7 @@ export const browserPackages = [
   'client/ui-sidebar', 'client/ui-sidebar-right', 'client/ui-workspace',
   'client/ui-conversation', 'client/ui-input-trigger', 'client/ui-chat',
   'client/ui-attachment', 'client/ui-tool', 'client/ui-approval', 'client/ui-deliverables',
+  'experimental/client-ui-voice-input',
 ]
 
 // The pinned attachment plugin injects only `slots` and `fileDrag` at
@@ -16,4 +17,8 @@ export const browserPackages = [
 // optional slot exists. Keep the composer/gallery without shipping raw traces.
 export const optionalUnusedSlots = new Map([
   ['@deepseek-ai/dsh-client-ui-attachment', new Set(['@deepseek-ai/dsh-client-ui-trajectory'])],
+  // The host provisions its recognizer; no desktop plugin settings are exposed.
+  ['@deepseek-ai/dsh-experimental-client-ui-voice-input', new Set([
+    '@deepseek-ai/dsh-client-ui-plugin-manager', '@deepseek-ai/dsh-client-ui-primitives',
+  ])],
 ])
