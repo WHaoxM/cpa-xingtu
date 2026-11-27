@@ -204,7 +204,7 @@ export function createExecutionFactory(boundary: Boundary) {
         }) : null,
         !row && run && ['waiting_input', 'waiting_authorization'].includes(run.status)
           ? h('p', { className: 'cpa-run-secondary' }, '没有可提交的当前问题或计划版本；请重新读取确认。') : null,
-        row && run && !(row.kind === 'question' && row.request.allow_free_text === true) ? h(Interaction, {
+        row && run && (row.kind === 'plan_review' || (row.kind === 'question' && row.request.allow_free_text !== true)) ? h(Interaction, {
           key: `${row.request_id}:${row.contract_revision}:${row.plan_version}`,
           row, run, busy,
           onAnswer: (answer: Record<string, unknown>) => {

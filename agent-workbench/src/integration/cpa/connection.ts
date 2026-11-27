@@ -1,10 +1,11 @@
 import { currentAccount } from '../../../../src/api/auth'
 import { createAttachmentUpload } from './attachment-upload'
-import { controlsFor } from './execution'
+import { controlsFor, readExecution } from './execution'
 import { createResourceHandoff } from './resource-handoff'
 import { applyQueueOperation, inboxValue, readNativeQueueEdit } from './queue'
 import { createSessionProjections } from './session-projections'
-import { answerNativeQuestion, readQuestionProjection } from './questions'
+import { answerNativeQuestion, questionProjection } from './questions'
+import { createApprovalWaterfalls } from './approval'
 import type { WorkbenchReference } from '../../app/site-handoff'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
@@ -93,6 +94,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
   }
   const observations = new Map<string, PublicRun>()
   const runListeners = new Set<() => void>()
+  const approvals = createApprovalWaterfalls(() => runListeners.forEach(wake => wake()))
   const progressBySession = new Map<string, { runId: string; cursor: number; message: string }>()
   const progressListeners = new Map<string, Set<() => void>>()
   const catalogTitles = new Map<string, string>()
@@ -129,9 +131,11 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     progressBySession.set(session, { runId, cursor, message })
     progressListeners.get(session)?.forEach(listener => listener())
   }, session => catalogTitles.get(session), async (session, snapshot, throughSeq, signal) => {
-    const value = await readQuestionProjection(session, snapshot, signal)
+    const waiting = ['waiting_input', 'waiting_authorization'].includes(snapshot.run?.status ?? '')
+    const pending = waiting ? (await readExecution(session, signal, snapshot)).pending : null
     signal.throwIfAborted()
-    projections.observe(session, 'userQuestions', snapshot.task.revision, value, throughSeq)
+    projections.observe(session, 'userQuestions', snapshot.task.revision, questionProjection(pending), throughSeq)
+    approvals.observe(session, pending)
   })
   if (initialSession) sessionKey(initialSession)
   const owned = new Set<string>()
@@ -171,9 +175,11 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       }
     }
   }
-  async function* forwardPublicRunStatus(signal: AbortSignal) {
+  async function* forwardSessionEvents(clientId: string, signal: AbortSignal) {
     const emitted = new Map<string, PublicRun>()
     while (!signal.aborted) {
+      const approvalRevision = approvals.revision()
+      yield* approvals.frames(clientId)
       for (const [session, value] of observations) {
         if (signal.aborted) return
         const previous = emitted.get(session)
@@ -194,7 +200,8 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         }
         runListeners.add(wake)
         signal.addEventListener('abort', wake, { once: true })
-        if (signal.aborted || [...observations].some(([id, value]) => emitted.get(id) !== value)) wake()
+        if (signal.aborted || approvalRevision !== approvals.revision() ||
+            [...observations].some(([id, value]) => emitted.get(id) !== value)) wake()
       })
     }
   }
@@ -315,6 +322,17 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
           journal.refresh(sessionId)
         }
       }
+      if (endpoint === '$events/result') {
+        if (Object.keys(args).length !== 3 || !('clientId' in args && 'eventId' in args && 'outcome' in args)) return denied()
+        await verifyOwner()
+        try {
+          await approvals.respond(args, signal ?? new AbortController().signal, journal.refresh)
+          return ok(undefined)
+        } catch {
+          signal?.throwIfAborted()
+          return denied('未能确认这次选择。请核对当前确认后再操作。')
+        }
+      }
       if (endpoint === 'session/updateQueue') {
         const options = requestArg(args)
         const sessionId = sessionKey(options.sessionId)
@@ -355,8 +373,14 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         signal.throwIfAborted()
         // Handshake and display metadata for an in-process browser carrier;
         // there is no underlying filesystem root or outbound WebSocket.
-        yield { type: 'ready', clientId: crypto.randomUUID(), host: { home: '/__cpa__' } }
-        yield* forwardPublicRunStatus(signal)
+        const clientId = crypto.randomUUID()
+        approvals.open(clientId)
+        try {
+          yield { type: 'ready', clientId, host: { home: '/__cpa__' } }
+          yield* forwardSessionEvents(clientId, signal)
+        } finally {
+          approvals.close(clientId)
+        }
         return
       } else if (endpoint === 'remoteAccess/follow') {
         noArgs(args)

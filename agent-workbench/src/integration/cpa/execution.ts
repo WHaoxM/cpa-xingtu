@@ -37,7 +37,9 @@ export function controlsFor(run: AgentRunControlSnapshot) {
 function interactionMatches(row: RunInteraction, run: AgentRunControlSnapshot, sessionId: string) {
   return row.session_id === sessionId && row.run_id === run.run_id &&
     row.contract_revision === run.current_contract_revision && row.plan_version === run.current_plan_version &&
-    (row.kind === 'question' || (row.kind === 'plan_review' && !!row.plan_sha256 && !!run.current_plan &&
+    (row.kind === 'question' || (row.kind === 'resume_confirmation' && row.plan_version === 0 &&
+      /^task_[a-f0-9]{12,32}$/.test(row.request.task_id ?? '')) ||
+     (row.kind === 'plan_review' && !!row.plan_sha256 && !!run.current_plan &&
       run.current_plan.plan_sha256 === row.plan_sha256 && run.current_plan.plan_version === row.plan_version &&
       run.current_plan.steps.every(step => step.status === 'pending')))
 }

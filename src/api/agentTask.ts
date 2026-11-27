@@ -116,9 +116,9 @@ export const readTaskContext = (id:string)=>httpGet<{task:TaskContext|null}>(`${
 export const bindTaskResources = (id:string,refs:TaskReference[],expected_revision:number,key:string,purpose?:'composer')=>
  httpSend<TaskContext>('POST',`${session(id)}/handoffs`,{refs,expected_revision,...(purpose?{purpose}:{})},undefined,{'Idempotency-Key':key})
 export type UnifiedTurnOptions={conversation_profile:'unified-v1';plan_mode:boolean;capability_constraint?:string|null}
-export type RunInteraction={request_id:string;run_id:string;session_id:string;kind:'question'|'plan_review';
+export type RunInteraction={request_id:string;run_id:string;session_id:string;kind:'question'|'plan_review'|'resume_confirmation';
  contract_revision:number;plan_version:number;plan_sha256:string|null;status:'pending'|'answered';
- request:{prompt?:string;options?:string[];allow_free_text?:boolean;goal_summary?:string};answer:Record<string,unknown>|null}
+ request:{prompt?:string;options?:string[];allow_free_text?:boolean;goal_summary?:string;task_id?:string;label?:string};answer:Record<string,unknown>|null}
 export type InteractionAnswer={request_id:string;contract_revision:number;plan_version:number;answer:Record<string,unknown>}
 export type ConversationInputReceipt={task:TaskContext;receipt?:{input_id:string;status:string;run_id?:string};run:AgentRunControlSnapshot|null;warning?:string|null}
 export type ConversationInputBody={message:string;attachment_ids:string[];expected_revision:number;settings:UnifiedTurnOptions}

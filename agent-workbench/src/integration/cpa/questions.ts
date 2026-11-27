@@ -1,4 +1,4 @@
-import type { ConversationInputReceipt, RunInteraction } from '../../../../src/api/agentTask'
+import type { RunInteraction } from '../../../../src/api/agentTask'
 import { answerExecution, readExecution } from './execution'
 
 const callIdPattern = /^interaction_[a-f0-9]{32}$/
@@ -11,9 +11,7 @@ function questionFrom(row: RunInteraction | null) {
 }
 
 /** Project just the owner-visible question, not the worker trace or its intermediate prose. */
-export async function readQuestionProjection(sessionId: string, snapshot: ConversationInputReceipt, signal: AbortSignal) {
-  const pending = snapshot.run?.status === 'waiting_input'
-    ? (await readExecution(sessionId, signal, snapshot)).pending : null
+export function questionProjection(pending: RunInteraction | null) {
   const question = questionFrom(pending)
   return { active: question ? [{ callId: question.id, questions: [question], state: 'continued' as const }] : [], settled: [] }
 }
