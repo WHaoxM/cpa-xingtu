@@ -80,8 +80,9 @@ export function parseExecution(value: unknown, runId: string | undefined): Execu
   return { status: raw.status, hasReply: raw.has_reply, start: time(raw.started_at), end: time(raw.ended_at), elapsed, activities, deliverables }
 }
 
-export function isTerminal(status: string) {
-  return status === 'completed' || status === 'partial' || status === 'failed' || status === 'cancelled'
+export function closeActivity(status: string) {
+  return status === 'completed' || status === 'partial' || status === 'failed' || status === 'cancelled' ||
+    status === 'needs_reconciliation'
 }
 
 export function record(seq: number, at: number, type: string, data: object, append = false): WireEntry {

@@ -1,7 +1,7 @@
 import { cpaWorkbenchApi, followWorkbenchSession, WorkbenchEventGap } from './session-api'
 import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
 import { parseCpaRunTime } from './run-time'
-import { appendActivity, isTerminal, parseExecution, record } from './native-activity'
+import { appendActivity, closeActivity, parseExecution, record } from './native-activity'
 import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
 import { ApiError } from '../../../../src/api/types'
 
@@ -37,6 +37,7 @@ function displayEnd(message: Message, runId?: string): object {
       case 'partial': return { kind: 'error', error: { message: '此回复仅部分完成，请查看已保存内容。' },
         cpaRecorded: true, cpaPartial: true, ...duration }
       case 'failed': return { kind: 'error', error: { message: '此轮任务未完成。' }, cpaRecorded: true, ...duration }
+      case 'needs_reconciliation': return { kind: 'error', error: { message: '此轮任务暂未完成。' }, cpaRecorded: true }
       case 'cancelled': return { kind: 'interrupted', cpaRecorded: true, ...duration }
     }
   }
@@ -123,7 +124,7 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
       if (ownsActivity) {
         step = appendActivity(execution, rows, turn, message.messageId)
         seq = last(rows)!.event.seq + 1
-        if (isTerminal(execution.status)) {
+        if (closeActivity(execution.status)) {
           const end = execution.end ?? time
           rows.push(record(seq++, end, 'step/end', { turn, step }))
           rows.push(record(seq++, end, 'turn/end', { turn, reason: displayEnd(message, runId) }))
