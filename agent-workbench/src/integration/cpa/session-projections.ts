@@ -1,11 +1,11 @@
-type Projection = { revision: number; seq: number; signature: string; sessionId: string; key: string; value: object }
+type Projection = { revision: number; seq: number; signature: string; sessionId: string; key: string; value: object | null }
 
 /** Whole values over the original SessionControl feed, not durable journal entries. */
 export function createSessionProjections() {
   const latest = new Map<string, Projection>()
   const listeners = new Set<() => void>()
 
-  function observe(sessionId: string, key: string, revision: number, value: object, throughSeq = -1) {
+  function observe(sessionId: string, key: string, revision: number, value: object | null, throughSeq = -1) {
     const id = sessionId + ':' + key
     const previous = latest.get(id)
     if (!Number.isSafeInteger(revision) || revision < 0 || (previous && previous.revision > revision)) return

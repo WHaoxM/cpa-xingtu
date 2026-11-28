@@ -128,6 +128,8 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     signal.throwIfAborted()
     projections.observe(session, 'userQuestions', snapshot.task.revision, questionProjection(pending), throughSeq)
     approvals.observe(session, pending)
+  }, (session, revision, todos, throughSeq) => {
+    projections.observe(session, 'todos', revision, todos, throughSeq)
   })
   if (initialSession) sessionKey(initialSession)
   const owned = new Set<string>()

@@ -1,7 +1,7 @@
 import { cpaWorkbenchApi, followWorkbenchSession, WorkbenchEventGap } from './session-api'
 import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
 import { parseCpaRunTime } from './run-time'
-import { appendActivity, closeActivity, parseExecution, record } from './native-activity'
+import { appendActivity, closeActivity, parseExecution, record, type NativeTodo } from './native-activity'
 import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
 import { ApiError } from '../../../../src/api/types'
 
@@ -149,7 +149,11 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
       rows.push(record(seq++, execution?.end ?? time, 'step/end', { turn, step }))
       rows.push(record(seq++, execution?.end ?? time, 'turn/end', { turn, reason: displayEnd(message, runId) }))
     }
-    return { ordinal: turn - 1, id: message.messageId, step, rows }
+    let todos: NativeTodo[] | null = null
+    if (ownsActivity) for (const activity of execution.activities) {
+      if (activity.kind === 'todos') todos = activity.todos
+    }
+    return { ordinal: turn - 1, id: message.messageId, step, rows, todos }
   })
 }
 
@@ -225,6 +229,7 @@ export function createHistoryJournal(
   ) => void,
   catalogTitle: (sessionId: string) => string | undefined,
   projectInteractions: (sessionId: string, snapshot: ConversationInputReceipt, throughSeq: number, signal: AbortSignal) => Promise<void>,
+  projectTodos: (sessionId: string, revision: number, todos: NativeTodo[] | null, throughSeq: number) => void,
 ) {
   const submitted = new Map<string, Map<string, Pending>>()
   const unconfirmed = new Map<string, Pending>()
@@ -480,6 +485,7 @@ export function createHistoryJournal(
         await projectInteractions(sessionId, inputs, watermark, signal)
         signal.throwIfAborted()
         publishSnapshot(sessionId, inputs, watermark)
+        projectTodos(sessionId, history.window.end, tail?.todos ?? null, watermark)
         return { history, inputs, groups, generation, tail, watermark }
       } catch (error) {
         signal.throwIfAborted()
@@ -509,6 +515,7 @@ export function createHistoryJournal(
         asOfSeq: watermark,
         values: {
           ...(title ? { title } : {}),
+          todos: tail?.todos ?? null,
           sessionListMetadata: { blank: !tail, lastPromptAt: timeOf(lastPrompt) || null },
         },
       },
@@ -600,6 +607,7 @@ export function createHistoryJournal(
           currentGroups = next
           preview?.anchor(previewAnchor(state, tail))
           publishSnapshot(sessionId, snapshot, watermark)
+          projectTodos(sessionId, fresh.window.end, tail?.todos ?? null, watermark)
           await projectInteractions(sessionId, snapshot, watermark, signal)
         }
         const previewStamp = preview?.stamp()

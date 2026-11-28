@@ -5,8 +5,11 @@ export type WireEntry = {
   event: { type: string; seq: number; time: number; data: object; surfaceOp?: 'append' }
 }
 
+export type NativeTodo = { content: string; status: 'pending' | 'in_progress' | 'completed' }
+
 type Activity =
   | { sequence: number; time: number; kind: 'progress'; text: string }
+  | { sequence: number; time: number; kind: 'todos'; todos: NativeTodo[] }
   | { sequence: number; time: number; kind: 'tool'; id: string; name: string; skill?: string;
       state: 'started' | 'returned' | 'unavailable' }
 export type Execution = {
@@ -56,6 +59,16 @@ export function parseExecution(value: unknown, runId: string | undefined): Execu
     sequence = a.sequence
     if (a.kind === 'progress' && typeof a.text === 'string' && a.text.trim()) {
       activities.push({ kind: 'progress', sequence, time: at, text: a.text.slice(0, 160) })
+    } else if (a.kind === 'todos' && Array.isArray(a.todos) && a.todos.length <= 12) {
+      const todos = a.todos.map((value): NativeTodo => {
+        const item = object(value)
+        if (typeof item?.content !== 'string' || !item.content.trim() || [...item.content].length > 160 ||
+          (item.status !== 'pending' && item.status !== 'in_progress' && item.status !== 'completed')) {
+          throw new Error('任务清单未通过公开契约。')
+        }
+        return { content: item.content, status: item.status }
+      })
+      activities.push({ kind: 'todos', sequence, time: at, todos })
     } else if (a.kind === 'tool' && typeof a.id === 'string' && /^[a-f\d]{24}$/.test(a.id) &&
       (a.state === 'started' || a.state === 'returned' || a.state === 'unavailable')) {
       const name = typeof a.category === 'string' ? publicNames.get(a.category) : undefined
@@ -104,6 +117,8 @@ export function appendActivity(execution: Execution, rows: WireEntry[], turn: nu
       }, true))
       rows.push(record(start + 1, at, 'step/end', { turn, step }))
       rows.push(record(start + 2, at, 'step/start', { turn, step: ++step }))
+    } else if (activity.kind === 'todos') {
+      rows.push(record(start, at, 'todo/write', { todos: activity.todos }))
     } else if (activity.state === 'started') {
       calls.set(activity.id, step)
       rows.push(record(start, at, 'tool/call', { turn, step, callId: activity.id, name: activity.name,
