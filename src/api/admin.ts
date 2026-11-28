@@ -1,6 +1,24 @@
 import { getApiMode } from './config'
 import { mockGet, mockMutate } from './adapters/mockAdapter'
-import { httpDelete, httpGet, httpPost } from './adapters/httpAdapter'
+import { httpDelete, httpGet, httpPost, httpSend } from './adapters/httpAdapter'
+
+export type HarnessExtensionSelection = {
+  id: 'xingtu-learning'
+  enabled: boolean
+  revision: number
+}
+
+const managedLearningExtension = '/api/admin/harness-extensions/xingtu-learning'
+
+export function readHarnessLearningExtension() {
+  return httpGet<HarnessExtensionSelection>(managedLearningExtension)
+}
+
+export function setHarnessLearningExtension(enabled: boolean, expectedRevision: number) {
+  return httpSend<HarnessExtensionSelection>('PUT', managedLearningExtension, {
+    enabled, expected_revision: expectedRevision,
+  })
+}
 
 export async function listDatasets() {
   if (getApiMode() === 'mock') {

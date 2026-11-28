@@ -158,6 +158,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '知识库维护', requiresAuth: true, role: UserRole.ADMIN },
       },
       {
+        path: 'admin/harness-extensions',
+        name: 'admin-harness-extensions',
+        component: () => import('@/views/admin/HarnessExtensions.vue'),
+        meta: { title: '工作台扩展', requiresAuth: true, role: UserRole.ADMIN },
+      },
+      {
         path: 'courses',
         name: 'courses',
         redirect: '/app/student/learning',

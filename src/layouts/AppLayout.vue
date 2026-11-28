@@ -111,6 +111,7 @@ const adminMenus = [
   { index: '/app/dashboard', icon: ICONS.home, title: '首页' },
   { index: '/app/admin/job-dataset', icon: ICONS.briefcase, title: '岗位管理中心' },
   { index: '/app/admin/knowledge-base', icon: ICONS.bookOpen, title: '知识库维护' },
+  { index: '/app/admin/harness-extensions', icon: ICONS.bookOpen, title: '工作台扩展' },
 ]
 
 // 通用菜单（兼容未登录或其他角色）
