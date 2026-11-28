@@ -15,7 +15,7 @@ type WireEntry = {
 }
 
 const RUN_USER_ID = /^task-user-(run_[a-f\d]+)$/
-const RUN_REPLY_ID = /^task-reply-run_[a-f\d]+(?:-\d+)?$/
+const RUN_REPLY_ID = /^task-reply-(run_[a-f\d]+)(?:-\d+)?$/
 const RUN_CONTROL_ID = /^task-control-(run_[a-f\d]+)-(\d{1,16})$/
 const CONTROL_PREFIX = '结构化任务变更（不是用户原话）：'
 const RECENT_MESSAGES = 40
@@ -35,10 +35,24 @@ function timeOf(message?: Message) {
 }
 
 function displayEnd(message: Message): object {
+  const runId = RUN_REPLY_ID.exec(message.messageId)?.[1]
+  const projection = message.execution as { run_id?: unknown; status?: unknown; elapsed_ms?: unknown } | undefined
+  if (runId && projection?.run_id === runId) {
+    const actual = projection.elapsed_ms
+    const duration = typeof actual === 'number' && Number.isSafeInteger(actual) && actual >= 0
+      ? { cpaElapsedMs: actual } : {}
+    switch (projection.status) {
+      case 'completed': return { kind: 'completed', cpaRecorded: true, ...duration }
+      case 'partial': return { kind: 'error', error: { message: '此回复仅部分完成，请查看已保存内容。' },
+        cpaRecorded: true, cpaPartial: true, ...duration }
+      case 'failed': return { kind: 'error', error: { message: '此轮任务未完成。' }, cpaRecorded: true, ...duration }
+      case 'cancelled': return { kind: 'interrupted', cpaRecorded: true, ...duration }
+    }
+  }
   switch (message.outcome?.status) {
-    case 'completed': return { kind: 'completed' }
-    case 'partial': return { kind: 'error', error: { message: '此回复仅部分完成，请查看已保存内容。' } }
-    case 'failed': return { kind: 'error', error: { message: '此轮任务未成功完成。' } }
+    case 'completed': return { kind: 'completed', cpaRecorded: true }
+    case 'partial': return { kind: 'error', error: { message: '此回复仅部分完成，请查看已保存内容。' }, cpaRecorded: true, cpaPartial: true }
+    case 'failed': return { kind: 'error', error: { message: '此轮任务未完成。' }, cpaRecorded: true }
     default: return { kind: 'cpa/recorded-message' }
   }
 }

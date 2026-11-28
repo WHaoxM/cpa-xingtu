@@ -56,3 +56,31 @@ export function adaptRunningStatusCopy(packageId, original) {
   }
   return changed
 }
+
+// Keep the original turn-process component, collapse behavior, styles and
+// duration formatter. CPA history contains view-only message groups, not a
+// native wall clock; only an owner-bound settlement may supply their timing.
+export function adaptHistorySettlement(packageId, original) {
+  if (packageId !== '@deepseek-ai/dsh-client-ui-chat') return original
+  const reason = 'const reason = turn.end?.data.reason.kind;\n\t\t\tconst stopped = reason === "aborted" || reason === "interrupted";'
+  const nativeClock = 'const elapsedMs = turn.start === void 0 || turn.end === void 0 ? void 0 : Math.max(1e3, turn.end.time - turn.start.time);'
+  const nativeDuration = 'const duration = elapsedMs === void 0 || stopped || reason === "error" ? void 0 : formatRunDuration(elapsedMs, t);'
+  const nativeLabel = 'const label = stopped ? t("message.stopped") : reason === "error" ? t("message.turnProcess.failed") : duration === void 0 ? t("message.turnProcess.worked") : t("message.turnProcess.took");'
+  const nativeAnnouncement = 'const announcement = stopped ? t("message.stopped") : reason === "error" ? t("message.turnProcess.failed") : t("message.turnProcess.worked");'
+  const nativeRunningLabel = 'const label = startTime === void 0 ? t("chat.deepDiving") : t("chat.deepDivingFor", { duration: formatRunDuration(Math.max(1e3, now - startTime), t).map((part) => part.text).join("") });'
+  let changed = original
+  for (const [from, to] of [
+    [reason, reason.replace('\n', '\n\t\t\tif (reason === "cpa/recorded-message") return null;\n\t\t\tconst cpa = turn.end?.data.reason;\n')],
+    [nativeClock, nativeClock.replace('= ', '= cpa?.cpaRecorded === true ? cpa.cpaElapsedMs : ')],
+    [nativeDuration, nativeDuration.replace('stopped || reason === "error"', '(cpa?.cpaRecorded !== true && (stopped || reason === "error"))')],
+    [nativeLabel, `${nativeLabel.replace('const label = ', 'const originalLabel = ')}\n\t\t\tconst label = cpa?.cpaPartial === true ? (t("message.turnProcess.worked") === "已完成" ? "部分完成" : "Partially completed") + (duration === void 0 ? "" : " · ") : (stopped || reason === "error") && duration !== void 0 ? originalLabel + " · " : originalLabel;`],
+    [nativeAnnouncement, nativeAnnouncement.replace('= stopped', '= cpa?.cpaPartial === true ? label : stopped')],
+    // The current carrier has native visual start markers for input, not a
+    // measured execution start. Keep the original animation, without a guess.
+    [nativeRunningLabel, 'const label = t("chat.deepDiving");'],
+  ]) {
+    if (changed.split(from).length !== 2) throw new Error('Pinned native turn settlement changed')
+    changed = changed.replace(from, to)
+  }
+  return changed
+}
