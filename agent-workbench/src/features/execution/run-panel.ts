@@ -14,8 +14,6 @@ type Boundary = {
   watchRun(sessionId: string, invalidate: () => void): () => void
   refreshSession(sessionId: string): void
   runStatus(sessionId: string): string | undefined
-  progressFor(sessionId: string, runId: string): string | undefined
-  watchProgress(sessionId: string, invalidate: () => void): () => void
 }
 
 export function createExecutionFactory(boundary: Boundary) {
@@ -79,7 +77,6 @@ export function createExecutionFactory(boundary: Boundary) {
       const [busy, setBusy] = useState(false)
       const [confirm, setConfirm] = useState('')
       const [notice, setNotice] = useState('')
-      const [progress, setProgress] = useState<{ runId: string; message: string } | undefined>(undefined)
       const actionRequest = useRef<AbortController | null>(null)
       const refresh = () => { setRevision(value => value + 1) }
       useEffect(() => actions.bindCommands({ refresh }), [actions])
@@ -157,16 +154,6 @@ export function createExecutionFactory(boundary: Boundary) {
       }
 
       const run = state?.run ?? null
-      const runId = run?.run_id
-      useEffect(() => {
-        const read = () => {
-          const message = visible && runId ? boundary.progressFor(sessionId, runId) : undefined
-          setProgress(runId && message ? { runId, message } : undefined)
-        }
-        read()
-        if (!visible || !runId) return
-        return boundary.watchProgress(sessionId, read)
-      }, [sessionId, visible, runId])
       const controls = run ? controlsFor(run) : undefined
       const row = state?.pending
       const confirmKey = run && `${run.run_id}:${run.current_contract_revision}`
@@ -194,7 +181,6 @@ export function createExecutionFactory(boundary: Boundary) {
             }, busy) : null,
           !queueActions.queuePaused && confirm === queueConfirm ? action('返回', () => { setConfirm('') }, busy, 'ghost') : null,
         ) : null,
-        progress && progress.runId === runId ? h('p', { className: 'cpa-run-secondary', role: 'status' }, progress.message) : null,
         run?.task_contract ? h(TaskRevisionCard, {
           key: run.run_id, contract: run.task_contract, canRevise: !!controls?.revise, busy,
           save: (edit: TaskRevision) => perform(

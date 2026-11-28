@@ -1,6 +1,7 @@
 import { cpaWorkbenchApi, followWorkbenchSession, WorkbenchEventGap } from './session-api'
 import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
 import { parseCpaRunTime } from './run-time'
+import { appendActivity, isTerminal, parseExecution, record } from './native-activity'
 import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
 import { ApiError } from '../../../../src/api/types'
 
@@ -9,11 +10,6 @@ type Message = History['messages'][number]
 type HistoryPart =
   | { type: 'text'; text: string }
   | { type: 'file'; attachment: { attachmentId: string; name: string; bytes: number } }
-type WireEntry = {
-  type: 'event'
-  event: { type: string; seq: number; time: number; data: object; surfaceOp?: 'append' }
-}
-
 const RUN_USER_ID = /^task-user-(run_[a-f\d]+)$/
 const RUN_REPLY_ID = /^task-reply-(run_[a-f\d]+)(?:-\d+)?$/
 const RUN_CONTROL_ID = /^task-control-(run_[a-f\d]+)-(\d{1,16})$/
@@ -21,10 +17,6 @@ const CONTROL_PREFIX = '结构化任务变更（不是用户原话）：'
 const RECENT_MESSAGES = 40
 const MAX_MESSAGES_PER_WINDOW = 100
 const last = <T>(items: readonly T[]): T | undefined => items[items.length - 1]
-
-function record(seq: number, time: number, type: string, data: object, append = false): WireEntry {
-  return { type: 'event', event: { type, seq, time, data, ...(append ? { surfaceOp: 'append' } : {}) } }
-}
 
 function timeOf(message?: Message) {
   if (!message?.timestamp) return 0
@@ -34,8 +26,7 @@ function timeOf(message?: Message) {
   return Number.isFinite(time) ? time : 0
 }
 
-function displayEnd(message: Message): object {
-  const runId = RUN_REPLY_ID.exec(message.messageId)?.[1]
+function displayEnd(message: Message, runId?: string): object {
   const projection = message.execution as { run_id?: unknown; status?: unknown; elapsed_ms?: unknown } | undefined
   if (runId && projection?.run_id === runId) {
     const actual = projection.elapsed_ms
@@ -90,17 +81,24 @@ function persistedControlText(message: Message, identity: RegExpExecArray) {
 
 /**
  * Project the CPA display timeline, not the upstream execution log. Each
- * canonical message has a render-only group: 3 wire entries for a user
- * message, 5 for an assistant reply. With the server-confirmed prefix counts,
- * ids and sequence numbers remain stable when paging or reconnecting.
+ * canonical message contributes its base entries plus verified public
+ * activity. Prefix counts come from the same projection on the server and
+ * give the original journal contiguous sequences through older pages.
  */
 function makeRecords(page: History, requestForRun: (runId: string) => string | undefined) {
-  let seq = page.window.start * 3 + page.window.preceding_assistants * 2
+  let seq = page.window.start * 3 + page.window.preceding_assistants * 2 + (page.window.preceding_activity_rows ?? 0)
   return page.messages.map((message, index) => {
     const turn = page.window.start + index + 1
     const time = timeOf(message)
-    const rows = [record(seq++, time, 'turn/start', { turn })]
     const change = message.role === 'user' ? RUN_CONTROL_ID.exec(message.messageId) : null
+    const runId = (message.role === 'user' ? RUN_USER_ID : RUN_REPLY_ID).exec(message.messageId)?.[1]
+    const execution = page.window.preceding_activity_rows !== undefined ? parseExecution(message.execution, runId) : undefined
+    const ownsActivity = execution && (message.role === 'assistant' || !execution.hasReply)
+    // A reply group is a read-only layout record. Only an active, measured
+    // task may start the original native live clock.
+    const rows = [record(seq++, execution?.start ?? time, 'turn/start', {
+      turn, ...(message.role === 'user' ? { cpaRunClock: ownsActivity ? execution.start ?? null : null } : {}),
+    })]
     const parts: HistoryPart[] = [{ type: 'text', text: change ? persistedControlText(message, change) : message.content }]
     if (message.inputAttachments) {
       for (const file of message.inputAttachments) {
@@ -114,26 +112,36 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
       for (const title of message.legacyAttachmentNames) parts.push({ type: 'text', text: '\n附件：' + title })
     }
     const content = { id: message.messageId, role: message.role, content: parts }
+    let step = 1
     if (message.role === 'user') {
-      const runId = RUN_USER_ID.exec(message.messageId)?.[1]
       const rpcId = runId && requestForRun(runId)
       rows.push(record(seq++, time, 'user/message', {
         ...content, source: { kind: 'user', ...(rpcId ? { rpcId } : {}) },
       }, true))
-      // Stable three-entry group for every user message, including backward
-      // pages. Only a CPA-admitted input/control owns an otherwise empty live Step;
-      // the following canonical assistant message still owns its own group.
       rows.push(runId || change ? record(seq++, time, 'step/start', { turn, step: 1 })
         : record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
+      if (ownsActivity) {
+        step = appendActivity(execution, rows, turn, message.messageId)
+        seq = last(rows)!.event.seq + 1
+        if (isTerminal(execution.status)) {
+          const end = execution.end ?? time
+          rows.push(record(seq++, end, 'step/end', { turn, step }))
+          rows.push(record(seq++, end, 'turn/end', { turn, reason: displayEnd(message, runId) }))
+        }
+      }
     } else {
       rows.push(record(seq++, time, 'step/start', { turn, step: 1 }))
+      if (ownsActivity) {
+        step = appendActivity(execution, rows, turn, message.messageId)
+        seq = last(rows)!.event.seq + 1
+      }
       rows.push(record(seq++, time, 'assistant/message', {
-        turn, step: 1, message: { ...content, source: { provider: '', model: '' } }, stream: [],
+        turn, step, message: { ...content, source: { provider: '', model: '' } }, stream: [],
       }, true))
-      rows.push(record(seq++, time, 'step/end', { turn, step: 1 }))
-      rows.push(record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
+      rows.push(record(seq++, execution?.end ?? time, 'step/end', { turn, step }))
+      rows.push(record(seq++, execution?.end ?? time, 'turn/end', { turn, reason: displayEnd(message, runId) }))
     }
-    return { ordinal: turn - 1, id: message.messageId, rows }
+    return { ordinal: turn - 1, id: message.messageId, step, rows }
   })
 }
 
@@ -150,7 +158,8 @@ function previewAnchor(snapshot: ConversationInputReceipt, tail: Group | undefin
     : RUN_USER_ID.exec(tail.id)?.[1] !== run.run_id) return
   const seq = 'last_event_seq' in run ? run.last_event_seq : undefined
   if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0) return
-  return { runId: run.run_id, contract: run.current_contract_revision, turn: tail.ordinal + 1, sequence: entry.event.seq, runEventSeq: seq }
+  return { runId: run.run_id, contract: run.current_contract_revision, turn: tail.ordinal + 1, step: tail.step,
+    sequence: entry.event.seq, runEventSeq: seq }
 }
 type ComposerBinding = { ids: string[]; revision: number }
 type Pending = {
@@ -206,7 +215,6 @@ export function createHistoryJournal(
     sessionId: string, value: ConversationInputReceipt,
     rpcIdFor: (inputId: string) => string | undefined, throughSeq?: number,
   ) => void,
-  progress: (sessionId: string, runId: string, cursor: number, message: string) => void,
   catalogTitle: (sessionId: string) => string | undefined,
   projectInteractions: (sessionId: string, snapshot: ConversationInputReceipt, throughSeq: number, signal: AbortSignal) => Promise<void>,
 ) {
@@ -476,6 +484,7 @@ export function createHistoryJournal(
   async function* follow(sessionId: string, request: { maxMessages?: unknown; assistantStream?: unknown }, signal: AbortSignal) {
     const opening = await openSnapshot(sessionId, signal)
     const { inputs, groups } = opening
+    let currentGroups = groups
     let { history, generation, tail, watermark } = opening
     const records = groups.slice(-boundedCount(request.maxMessages))
     const userMessages = history.messages.filter(message => message.role === 'user' && !RUN_CONTROL_ID.test(message.messageId))
@@ -516,9 +525,6 @@ export function createHistoryJournal(
               cursor = event.cursor
               const before = preview?.stamp()
               preview?.ingest(event)
-              if (event.visible?.kind === 'progress') {
-                progress(sessionId, event.runId, event.cursor, event.visible.text)
-              }
               if (event.visible?.kind !== 'answer') wake(sessionId)
               else if (before !== preview?.stamp()) wake(sessionId, false)
             },
@@ -559,26 +565,31 @@ export function createHistoryJournal(
             await reconcileReceipts(sessionId, fresh, signal)
             signal.throwIfAborted()
             if (fatal) throw fatal
-            const next = makeRecords(fresh, runId => admitted(sessionId, runId))
-            if (tail && !next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id)) {
-              throw new JournalGenerationLost('会话历史窗口需要新的权威快照。')
-            }
-            const additions = next.filter(group => group.ordinal > (tail?.ordinal ?? -1))
-            const entries = additions.flatMap(group => group.rows)
-            if (entries.some((entry, index) => entry.event.seq !== watermark + index + 1)) {
-              throw new JournalGenerationLost('会话历史序号需要新的权威快照。')
-            }
-            // Once authoritative history advances, retire the provisional
-            // node before the new durable rows. Do not promote its text.
-            preview?.anchor(undefined)
-            if (preview) yield* [...preview.flush()]
-            for (const entry of entries) {
-              watermark = entry.event.seq
-              yield entry
-            }
-            tail = last(additions) ?? tail
-            history = fresh
           }
+          const next = makeRecords(fresh, runId => admitted(sessionId, runId))
+          const previousByOrdinal = new Map(currentGroups.map(group => [group.ordinal, group]))
+          if (tail && (!next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id) ||
+              next.some(group => {
+                const previous = previousByOrdinal.get(group.ordinal)
+                return previous !== undefined && (previous.id !== group.id || previous.rows.length > group.rows.length ||
+                  previous.rows.some((row, i) => JSON.stringify(row.event) !== JSON.stringify(group.rows[i].event)))
+              }))) {
+            // The original journal replaces its window once (e.g. a completed
+            // reply now owns its activity, or a measured start becomes known).
+            throw new JournalGenerationLost('会话记录已发生结算，读取同一会话的最新快照。')
+          }
+          const entries = next.flatMap(group => group.rows).filter(row => row.event.seq > watermark)
+          if (entries.some((entry, index) => entry.event.seq !== watermark + index + 1)) {
+            throw new JournalGenerationLost('会话历史序号需要新的权威快照。')
+          }
+          if (entries.length && preview) yield* [...preview.suspend()]
+          for (const entry of entries) {
+            watermark = entry.event.seq
+            yield entry
+          }
+          tail = last(next)
+          history = fresh
+          currentGroups = next
           preview?.anchor(previewAnchor(state, tail))
           publishSnapshot(sessionId, snapshot, watermark)
           await projectInteractions(sessionId, snapshot, watermark, signal)

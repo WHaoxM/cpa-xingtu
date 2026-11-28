@@ -55,6 +55,7 @@ type HistoryWindow = {
   start: number
   end: number
   preceding_assistants: number
+  preceding_activity_rows?: number
   before_message_id: string | null
   before_position?: number | null
 }
@@ -122,6 +123,13 @@ export const cpaWorkbenchApi = {
     return readData(await readConversationInputs(sessionId, signal))
   },
 
+  async readSkills(sessionId: string, signal?: AbortSignal) {
+    requireHttp()
+    return readData(await httpGet<{ skills: { name: string; description: string; modelInvocable: boolean }[] }>(
+      `/api/agent/session/${requireId(sessionId)}/workbench/skills`, undefined, undefined, signal,
+    ))
+  },
+
   async readInputReceipt(sessionId: string, inputId: string, signal?: AbortSignal) {
     requireHttp()
     const sid = requireId(sessionId)
@@ -164,6 +172,10 @@ export const cpaWorkbenchApi = {
         window.preceding_assistants < 0 || window.preceding_assistants > window.start ||
         window.end - window.start !== page.messages.length) {
       throw new Error('服务未返回可确认的历史分页边界。')
+    }
+    if (window.preceding_activity_rows !== undefined && (!Number.isSafeInteger(window.preceding_activity_rows) ||
+        window.preceding_activity_rows < 0 || (window.start === 0 && window.preceding_activity_rows !== 0))) {
+      throw new Error('服务未返回可确认的原版活动分页边界。')
     }
     const messages = page.messages.map(({ id, message_id, role, content, timestamp, created_at, outcome, parts, metadata, input_attachments, execution }) => {
       const messageId = message_id ?? id

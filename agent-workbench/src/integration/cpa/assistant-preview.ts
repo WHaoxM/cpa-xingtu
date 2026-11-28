@@ -1,6 +1,6 @@
 import type { WorkbenchEvent } from './public-events'
 
-export type PreviewAnchor = { runId: string; contract: number; turn: number; sequence: number; runEventSeq: number }
+export type PreviewAnchor = { runId: string; contract: number; turn: number; step: number; sequence: number; runEventSeq: number }
 type Attempt = {
   id: string
   runId: string
@@ -113,7 +113,7 @@ export function createAssistantPreview() {
     if (anchor === undefined || !valid || !valid.text || valid.eventSeq < anchor.runEventSeq) return
     if (shown === undefined) {
       shown = { attempt: valid, position: 0, index: 0, anchor }
-      yield wrap(valid, { type: 'start', startedAfterSeq: anchor.sequence, turn: anchor.turn, step: 1 })
+      yield wrap(valid, { type: 'start', startedAfterSeq: anchor.sequence, turn: anchor.turn, step: anchor.step })
     }
     const tail = valid.text.slice(shown.position)
     if (!tail) return
@@ -124,10 +124,18 @@ export function createAssistantPreview() {
     })
   }
 
+  function* suspend() {
+    if (!shown) return
+    const retired = shown
+    shown = undefined
+    yield wrap(retired.attempt, { type: 'end', index: retired.index, outcome: { kind: 'abandoned' } })
+  }
+
   return {
     ingest,
     anchor,
     flush,
+    suspend,
     stamp: () => change,
     clear() {
       if (candidates.size) {

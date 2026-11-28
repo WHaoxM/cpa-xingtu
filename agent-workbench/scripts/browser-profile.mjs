@@ -8,7 +8,7 @@ export const browserPackages = [
   'client/ui-layout', 'client/ui-context-menu', 'client/ui-session', 'client/ui-file-drag',
   'client/ui-sidebar', 'client/ui-sidebar-right', 'client/ui-workspace',
   'client/ui-conversation', 'client/ui-input-trigger', 'client/ui-chat',
-  'client/ui-attachment', 'client/ui-tool', 'client/ui-approval', 'client/ui-user-questions', 'client/ui-deliverables',
+  'client/ui-attachment', 'client/ui-tool', 'client/ui-skill', 'client/ui-approval', 'client/ui-user-questions', 'client/ui-deliverables',
   'experimental/client-ui-voice-input',
 ]
 
@@ -68,6 +68,7 @@ export function adaptHistorySettlement(packageId, original) {
   const nativeLabel = 'const label = stopped ? t("message.stopped") : reason === "error" ? t("message.turnProcess.failed") : duration === void 0 ? t("message.turnProcess.worked") : t("message.turnProcess.took");'
   const nativeAnnouncement = 'const announcement = stopped ? t("message.stopped") : reason === "error" ? t("message.turnProcess.failed") : t("message.turnProcess.worked");'
   const nativeRunningLabel = 'const label = startTime === void 0 ? t("chat.deepDiving") : t("chat.deepDivingFor", { duration: formatRunDuration(Math.max(1e3, now - startTime), t).map((part) => part.text).join("") });'
+  const nativeRunningClock = 'return location?.kind === "turn" || location?.kind === "step" ? location.turn.status === "open" ? location.turn.start?.time : void 0 : void 0;'
   let changed = original
   for (const [from, to] of [
     [reason, reason.replace('\n', '\n\t\t\tif (reason === "cpa/recorded-message") return null;\n\t\t\tconst cpa = turn.end?.data.reason;\n')],
@@ -75,9 +76,11 @@ export function adaptHistorySettlement(packageId, original) {
     [nativeDuration, nativeDuration.replace('stopped || reason === "error"', '(cpa?.cpaRecorded !== true && (stopped || reason === "error"))')],
     [nativeLabel, `${nativeLabel.replace('const label = ', 'const originalLabel = ')}\n\t\t\tconst label = cpa?.cpaPartial === true ? (t("message.turnProcess.worked") === "已完成" ? "部分完成" : "Partially completed") + (duration === void 0 ? "" : " · ") : (stopped || reason === "error") && duration !== void 0 ? originalLabel + " · " : originalLabel;`],
     [nativeAnnouncement, nativeAnnouncement.replace('= stopped', '= cpa?.cpaPartial === true ? label : stopped')],
-    // The current carrier has native visual start markers for input, not a
-    // measured execution start. Keep the original animation, without a guess.
-    [nativeRunningLabel, 'const label = t("chat.deepDiving");'],
+    // A null clock is deliberately unmeasured; an ordinary native Turn
+    // without this metadata still uses its original actual start marker.
+    [nativeRunningClock, nativeRunningClock.replace('location.turn.start?.time',
+      '(location.turn.start?.data.cpaRunClock === null ? void 0 : location.turn.start?.data.cpaRunClock ?? location.turn.start?.time)')],
+    [nativeRunningLabel, nativeRunningLabel.replace('Math.max(1e3, now - startTime)', 'Math.max(0, now - startTime)')],
   ]) {
     if (changed.split(from).length !== 2) throw new Error('Pinned native turn settlement changed')
     changed = changed.replace(from, to)
