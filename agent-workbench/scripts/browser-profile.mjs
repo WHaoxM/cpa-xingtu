@@ -2,11 +2,11 @@
 // it also includes settings for secrets, terminal, local paths and plugins.
 export const browserPackages = [
   'client/modules', 'client/connection', 'typert/registry', 'api/gateway', 'api/remotes',
-  'api/remote-access', 'api/session-controller', 'api/workspace-controller',
+  'api/remote-access', 'api/session-controller', 'api/workspace-controller', 'api/workspace-files',
   'client/file-upload', 'client/resources', 'client/locale', 'client/shortcuts',
   'client/ui-shortcuts', 'client/ui-settings', 'client/ui-theme', 'client/ui-renderer',
   'client/ui-layout', 'client/ui-context-menu', 'client/ui-session', 'client/ui-file-drag',
-  'client/ui-sidebar', 'client/ui-sidebar-right', 'client/ui-workspace',
+  'client/ui-sidebar', 'client/ui-sidebar-right', 'client/ui-sidebar-documentpreview', 'client/ui-workspace',
   'client/ui-conversation', 'client/ui-input-trigger', 'client/ui-chat',
   'client/ui-attachment', 'client/ui-tool', 'client/ui-skill', 'client/ui-approval', 'client/ui-user-questions', 'client/ui-deliverables',
   'experimental/client-ui-voice-input',
@@ -86,4 +86,11 @@ export function adaptHistorySettlement(packageId, original) {
     changed = changed.replace(from, to)
   }
   return changed
+}
+
+export function adaptPresentHostAddress(packageId, original) {
+  if (packageId !== '@deepseek-ai/dsh-client-ui-deliverables') return original
+  const entry = 'const PRESENT_HOST_ROUTE = PRESENT_HOST_PATH.slice(1);'
+  if (original.split(entry).length !== 2) throw new Error('Pinned presentation Host route changed')
+  return original.replace(entry, 'const PRESENT_HOST_ROUTE = "/api/agent/workbench/present-host";')
 }

@@ -10,6 +10,7 @@ import type { WorkbenchReference } from '../../app/site-handoff'
 import { createHistoryJournal } from './history-journal'
 import { cpaWorkbenchApi } from './session-api'
 import { createSpeechRemote } from './speech'
+import { deliveryPath } from './native-activity'
 import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
 
 type Failure = { ok: false; error: { code: string; message: string; details: object } }
@@ -278,6 +279,31 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         signal?.throwIfAborted()
         return ok(result)
       }
+      if (endpoint === 'workspaceFiles/read' || endpoint === 'workspaceFiles/stat') {
+        const sessionId = sessionKey(args.workspaceFileScopeId)
+        const path = args.path
+        if (typeof path !== 'string' || !deliveryPath.test(path)) return denied('这里只能预览已交付的文件。')
+        const range = args.range === undefined ? {} : request(args.range)
+        const offset = range.offset ?? 1
+        const limit = range.limit ?? 400
+        if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 1 ||
+            typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 400 ||
+            Object.keys(range).some(key => key !== 'offset' && key !== 'limit')) return denied()
+        await verifyOwner()
+        try {
+          const source = await cpaWorkbenchApi.readDelivery(sessionId, path, signal)
+          await verifyOwner()
+          signal?.throwIfAborted()
+          const stat = { absolutePath: path, version: source.version, bytes: source.bytes }
+          if (endpoint === 'workspaceFiles/stat') return ok(stat)
+          const lines = source.text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
+          const page = lines.slice(offset - 1, offset - 1 + limit)
+          return ok({ ...stat, offset, text: page.join('\n'), lines: page.length, eof: offset - 1 + page.length >= lines.length })
+        } catch {
+          signal?.throwIfAborted()
+          return denied('此会话的已交付文件暂不可读取。')
+        }
+      }
       if (endpoint === 'session/prompt') {
         const options = requestArg(args)
         const sessionId = sessionKey(options.sessionId)
@@ -361,6 +387,16 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
       if (endpoint === 'speech/follow') {
         noArgs(args)
         yield await speech.catalog(signal)
+        await untilAborted(signal)
+        return
+      }
+      if (endpoint === 'workspaceFiles/changes') {
+        const sessionId = sessionKey(args.workspaceFileScopeId)
+        await verifyOwner()
+        await cpaWorkbenchApi.readInputs(sessionId, signal)
+        signal.throwIfAborted()
+        // A published file is immutable; never watch a Host directory.
+        yield { kind: 'ready' }
         await untilAborted(signal)
         return
       }

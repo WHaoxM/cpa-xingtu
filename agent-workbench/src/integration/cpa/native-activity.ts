@@ -16,7 +16,10 @@ export type Execution = {
   end?: number
   elapsed?: number
   activities: Activity[]
+  deliverables: { path: string }[]
 }
+
+export const deliveryPath = /^\/__cpa_deliverables\/(run_[a-f\d]{32})\/(\d{1,16})\/([a-f\d]{24})\/([A-Za-z0-9][A-Za-z0-9_-]{0,71}\.(?:md|txt))$/
 
 // The carrier sees only the approved display categories, not raw native
 // tool names, arguments, result bodies, server addresses, or model output.
@@ -25,6 +28,7 @@ const publicNames = new Map([
   ['web', 'web_search'], ['learning', '查找学习资料'], ['mcp_learning', 'MCP · 星途学习资料'],
   ['mcp_resources', 'MCP · 查看资源'], ['mcp_templates', 'MCP · 查看资源模板'], ['mcp_resource', 'MCP · 读取资源'],
   ['approved_skill', 'skill'],
+  ['delivery_write', 'write'], ['delivery_present', 'present'],
 ])
 
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -64,7 +68,16 @@ export function parseExecution(value: unknown, runId: string | undefined): Execu
   }
   const elapsed = typeof raw.elapsed_ms === 'number' && Number.isSafeInteger(raw.elapsed_ms) && raw.elapsed_ms >= 0
     ? raw.elapsed_ms : undefined
-  return { status: raw.status, hasReply: raw.has_reply, start: time(raw.started_at), end: time(raw.ended_at), elapsed, activities }
+  const deliverables: Execution['deliverables'] = []
+  if (raw.deliverables !== undefined) {
+    if (!Array.isArray(raw.deliverables) || raw.deliverables.length > 3) throw new Error('成果引用无法核对。')
+    for (const value of raw.deliverables) {
+      const path = object(value)?.path
+      if (typeof path !== 'string' || deliveryPath.exec(path)?.[1] !== runId) throw new Error('成果不属于本轮。')
+      deliverables.push({ path })
+    }
+  }
+  return { status: raw.status, hasReply: raw.has_reply, start: time(raw.started_at), end: time(raw.ended_at), elapsed, activities, deliverables }
 }
 
 export function isTerminal(status: string) {

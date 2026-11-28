@@ -3,7 +3,7 @@ import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
-import { adaptHistorySettlement, adaptPendingQuestionCopy, adaptRunningStatusCopy, browserPackages, optionalUnusedSlots } from './browser-profile.mjs'
+import { adaptHistorySettlement, adaptPendingQuestionCopy, adaptPresentHostAddress, adaptRunningStatusCopy, browserPackages, optionalUnusedSlots } from './browser-profile.mjs'
 import { resolveWorkbenchUpstream, verifyWorkbenchBuild } from './check-upstream.mjs'
 import { adaptWorkspaceFreeSession } from './workspace-free-session.mjs'
 
@@ -63,8 +63,8 @@ const rows = browserPackages.map(path => {
       !['./lib/client.js', './lib/client.browser.js'].includes(browser)) {
     throw new Error(`Unsupported browser entry at ${path}`)
   }
-  const main = adaptHistorySettlement(pkg.name, adaptRunningStatusCopy(pkg.name,
-    adaptPendingQuestionCopy(pkg.name, adaptWorkspaceFreeSession(pkg.name, cleanJs(from(dir, browser))))))
+  const main = adaptPresentHostAddress(pkg.name, adaptHistorySettlement(pkg.name, adaptRunningStatusCopy(pkg.name,
+    adaptPendingQuestionCopy(pkg.name, adaptWorkspaceFreeSession(pkg.name, cleanJs(from(dir, browser)))))))
   const inject = spec.inject?.filter(dep => !optionalUnusedSlots.get(pkg.name)?.has(dep))
   const rev = shortHash(main)
   if (!main.includes('window.__ModuleLoader__.load(')) throw new Error(`Missing browser factory: ${pkg.name}`)

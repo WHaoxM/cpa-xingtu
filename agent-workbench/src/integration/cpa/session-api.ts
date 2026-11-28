@@ -25,6 +25,7 @@ import { getAgentFileEvents, uploadAgentFile, type AgentFileMeta } from '../../.
 import { getApiMode } from '../../../../src/api/config'
 import { ApiError, type ApiEnvelope } from '../../../../src/api/types'
 import { toWorkbenchEvent, type WorkbenchEvent } from './public-events'
+import { deliveryPath } from './native-activity'
 
 export type CareerAnalysis = {
   analysis_id: string
@@ -128,6 +129,20 @@ export const cpaWorkbenchApi = {
     return readData(await httpGet<{ skills: { name: string; description: string; modelInvocable: boolean }[] }>(
       `/api/agent/session/${requireId(sessionId)}/workbench/skills`, undefined, undefined, signal,
     ))
+  },
+
+  async readDelivery(sessionId: string, path: string, signal?: AbortSignal) {
+    requireHttp()
+    const matched = deliveryPath.exec(path)
+    if (!matched) throw new Error('仅可读取已经交付的文件。')
+    const [run, sequence, id, name] = matched.slice(1).map(requireId)
+    const content = readData(await httpGet<{ text: string; version: string; bytes: number }>(
+      `/api/agent/session/${requireId(sessionId)}/workbench/deliverables/${run}/${sequence}/${id}/${name}`,
+      undefined, undefined, signal,
+    ))
+    if (content.version !== id || typeof content.text !== 'string' || !Number.isSafeInteger(content.bytes) ||
+        content.bytes < 1 || content.bytes > 32768) throw new Error('已交付的文件身份无法核对。')
+    return content
   },
 
   async readInputReceipt(sessionId: string, inputId: string, signal?: AbortSignal) {

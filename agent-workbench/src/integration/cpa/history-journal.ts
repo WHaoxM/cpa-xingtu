@@ -138,6 +138,11 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
       rows.push(record(seq++, time, 'assistant/message', {
         turn, step, message: { ...content, source: { provider: '', model: '' } }, stream: [],
       }, true))
+      if (execution?.deliverables.length && execution.status === 'completed') {
+        rows.push(record(seq++, execution.end ?? time, 'deliverables/presented', {
+          turn, callId: `${message.messageId}-presentation`, files: execution.deliverables,
+        }))
+      }
       rows.push(record(seq++, execution?.end ?? time, 'step/end', { turn, step }))
       rows.push(record(seq++, execution?.end ?? time, 'turn/end', { turn, reason: displayEnd(message, runId) }))
     }
