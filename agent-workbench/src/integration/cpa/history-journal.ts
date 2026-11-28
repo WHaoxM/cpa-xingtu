@@ -1,7 +1,8 @@
 import { cpaWorkbenchApi, followWorkbenchSession, WorkbenchEventGap } from './session-api'
 import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
 import { parseCpaRunTime } from './run-time'
-import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
+import { isSettledExecution, type WorkbenchEvent } from './public-events'
+import type { ConversationInputBody, ConversationInputReceipt, StudentExecution } from '../../../../src/api/agentTask'
 import { ApiError } from '../../../../src/api/types'
 
 type History = Awaited<ReturnType<typeof cpaWorkbenchApi.readHistory>>
@@ -34,13 +35,14 @@ function timeOf(message?: Message) {
   return Number.isFinite(time) ? time : 0
 }
 
-function displayEnd(message: Message): object {
-  switch (message.outcome?.status) {
-    case 'completed': return { kind: 'completed' }
-    case 'partial': return { kind: 'error', error: { message: '此回复仅部分完成，请查看已保存内容。' } }
-    case 'failed': return { kind: 'error', error: { message: '此轮任务未成功完成。' } }
-    default: return { kind: 'cpa/recorded-message' }
-  }
+function settledView(message: Message) {
+  const execution = message.execution
+  return execution && isSettledExecution(execution.status) &&
+    (message.role === 'assistant' || !execution.has_reply) ? execution : undefined
+}
+
+function withoutReply(message: Message) {
+  return message.role === 'user' ? settledView(message)?.status : undefined
 }
 
 function persistedControlText(message: Message, identity: RegExpExecArray) {
@@ -85,6 +87,8 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
   return page.messages.map((message, index) => {
     const turn = page.window.start + index + 1
     const time = timeOf(message)
+    const execution = settledView(message)
+    const reason = execution ? { kind: 'cpa/execution', execution } : { kind: 'cpa/recorded-message' }
     const rows = [record(seq++, time, 'turn/start', { turn })]
     const change = message.role === 'user' ? RUN_CONTROL_ID.exec(message.messageId) : null
     const parts: HistoryPart[] = [{ type: 'text', text: change ? persistedControlText(message, change) : message.content }]
@@ -109,15 +113,15 @@ function makeRecords(page: History, requestForRun: (runId: string) => string | u
       // Stable three-entry group for every user message, including backward
       // pages. Only a CPA-admitted input/control owns an otherwise empty live Step;
       // the following canonical assistant message still owns its own group.
-      rows.push(runId || change ? record(seq++, time, 'step/start', { turn, step: 1 })
-        : record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
+      rows.push((runId || change) && !execution ? record(seq++, time, 'step/start', { turn, step: 1 })
+        : record(seq++, time, 'turn/end', { turn, reason }))
     } else {
       rows.push(record(seq++, time, 'step/start', { turn, step: 1 }))
       rows.push(record(seq++, time, 'assistant/message', {
         turn, step: 1, message: { ...content, source: { provider: '', model: '' } }, stream: [],
       }, true))
       rows.push(record(seq++, time, 'step/end', { turn, step: 1 }))
-      rows.push(record(seq++, time, 'turn/end', { turn, reason: displayEnd(message) }))
+      rows.push(record(seq++, time, 'turn/end', { turn, reason }))
     }
     return { ordinal: turn - 1, id: message.messageId, rows }
   })
@@ -192,7 +196,10 @@ export function createHistoryJournal(
     sessionId: string, value: ConversationInputReceipt,
     rpcIdFor: (inputId: string) => string | undefined, throughSeq?: number,
   ) => void,
-  progress: (sessionId: string, runId: string, cursor: number, message: string) => void,
+  execution: {
+    observe(sessionId: string, runId: string | undefined, view?: StudentExecution): void
+    ingest(sessionId: string, event: WorkbenchEvent): void
+  },
   catalogTitle: (sessionId: string) => string | undefined,
   projectInteractions: (sessionId: string, snapshot: ConversationInputReceipt, throughSeq: number, signal: AbortSignal) => Promise<void>,
 ) {
@@ -434,6 +441,13 @@ export function createHistoryJournal(
     ])
   }
 
+  function observeExecution(sessionId: string, history: History, snapshot: ConversationInputReceipt) {
+    const runId = snapshot.task?.active_run_id || undefined
+    execution.observe(sessionId, runId, runId
+      ? history.messages.find(message => message.role === 'user' && message.execution?.run_id === runId)?.execution
+      : undefined)
+  }
+
   async function openSnapshot(sessionId: string, signal: AbortSignal) {
     // A short offline interval can outlast the Gateway's immediate transport
     // retry. The browser carrier stays installed; wait for actual owner reads
@@ -450,6 +464,7 @@ export function createHistoryJournal(
         await projectInteractions(sessionId, inputs, watermark, signal)
         signal.throwIfAborted()
         publishSnapshot(sessionId, inputs, watermark)
+        observeExecution(sessionId, history, inputs)
         return { history, inputs, groups, generation, tail, watermark }
       } catch (error) {
         signal.throwIfAborted()
@@ -502,9 +517,7 @@ export function createHistoryJournal(
               cursor = event.cursor
               const before = preview?.stamp()
               preview?.ingest(event)
-              if (event.visible?.kind === 'progress') {
-                progress(sessionId, event.runId, event.cursor, event.visible.text)
-              }
+              execution.ingest(sessionId, event)
               if (event.visible?.kind !== 'answer') wake(sessionId)
               else if (before !== preview?.stamp()) wake(sessionId, false)
             },
@@ -539,6 +552,13 @@ export function createHistoryJournal(
           if (fatal) throw fatal
           state = snapshot
           nextRead = performance.now() + nextReadDelay()
+          const oldClosures = new Map(history.messages.map(message => [message.messageId, withoutReply(message)]))
+          // Closed Runs without a reply still own a native turn-tail. The
+          // previous open row cannot be replaced by append-only events.
+          if (fresh.messages.some(message => oldClosures.has(message.messageId) &&
+              oldClosures.get(message.messageId) !== withoutReply(message))) {
+            throw new JournalGenerationLost('任务结算已变化，按本人会话快照恢复。')
+          }
           if (fresh.window.end !== history.window.end ||
               fresh.window.preceding_assistants !== history.window.preceding_assistants ||
               last(fresh.messages)?.messageId !== last(history.messages)?.messageId) {
@@ -567,6 +587,7 @@ export function createHistoryJournal(
           }
           preview?.anchor(previewAnchor(state, tail))
           publishSnapshot(sessionId, snapshot, watermark)
+          observeExecution(sessionId, fresh, snapshot)
           await projectInteractions(sessionId, snapshot, watermark, signal)
         }
         const previewStamp = preview?.stamp()

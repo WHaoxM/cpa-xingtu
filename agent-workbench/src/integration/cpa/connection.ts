@@ -8,6 +8,7 @@ import { answerNativeQuestion, questionProjection } from './questions'
 import { createApprovalWaterfalls } from './approval'
 import type { WorkbenchReference } from '../../app/site-handoff'
 import { createHistoryJournal } from './history-journal'
+import { createExecutionActivity } from './execution-activity'
 import { cpaWorkbenchApi } from './session-api'
 import { createSpeechRemote } from './speech'
 import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
@@ -95,8 +96,7 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
   const observations = new Map<string, PublicRun>()
   const runListeners = new Set<() => void>()
   const approvals = createApprovalWaterfalls(() => runListeners.forEach(wake => wake()))
-  const progressBySession = new Map<string, { runId: string; cursor: number; message: string }>()
-  const progressListeners = new Map<string, Set<() => void>>()
+  const executionActivity = createExecutionActivity()
   const catalogTitles = new Map<string, string>()
   const journal = createHistoryJournal((session, snapshot: ConversationInputReceipt, rpcIdFor, throughSeq) => {
     projections.observe(session, 'inbox', snapshot.task.revision, inboxValue(snapshot, rpcIdFor), throughSeq)
@@ -120,17 +120,8 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         before.status === status && before.version === version && before.plan === plan &&
         before.queueRevision === queueRevision) return
     observations.set(session, next)
-    if ((!running || before?.activeId !== activeId || before?.version !== version) && progressBySession.delete(session)) {
-      progressListeners.get(session)?.forEach(listener => listener())
-    }
     runListeners.forEach(wake => wake())
-  }, (session, runId, cursor, message) => {
-    const observed = observations.get(session)
-    if (!observed?.running || observed.activeId !== runId) return
-    if ((progressBySession.get(session)?.cursor ?? 0) >= cursor) return
-    progressBySession.set(session, { runId, cursor, message })
-    progressListeners.get(session)?.forEach(listener => listener())
-  }, session => catalogTitles.get(session), async (session, snapshot, throughSeq, signal) => {
+  }, executionActivity, session => catalogTitles.get(session), async (session, snapshot, throughSeq, signal) => {
     const waiting = ['waiting_input', 'waiting_authorization'].includes(snapshot.run?.status ?? '')
     const pending = waiting ? (await readExecution(session, signal, snapshot)).pending : null
     signal.throwIfAborted()
@@ -425,18 +416,6 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
     refreshSession: (sessionId: string) => journal.refresh(sessionId),
     hasSession: (sessionId: string) => owned.has(sessionId),
     runStatus: (sessionId: string) => observations.get(sessionId)?.status,
-    progressFor: (sessionId: string, runId: string) => {
-      const progress = progressBySession.get(sessionId)
-      return progress?.runId === runId ? progress.message : undefined
-    },
-    watchProgress(sessionId: string, listener: () => void) {
-      const listeners = progressListeners.get(sessionId) ?? new Set<() => void>()
-      progressListeners.set(sessionId, listeners)
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-        if (!listeners.size) progressListeners.delete(sessionId)
-      }
-    },
+    executionActivity,
   }
 }

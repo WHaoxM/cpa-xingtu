@@ -50,6 +50,18 @@ export type AgentRunEvent = {
   payload: Record<string, unknown>
   occurred_at: string
 }
+export type StudentToolCategory = 'attachments' | 'attachment' | 'image' | 'web' | 'learning'
+export type StudentActivity =
+  | { kind: 'progress'; text: string }
+  | { kind: 'tool'; id: string; category: StudentToolCategory; state: 'started' | 'returned' | 'unavailable' }
+export type StudentExecution = {
+  run_id: string
+  status: string
+  through_seq: number
+  has_reply: boolean
+  elapsed_ms?: number
+  activities: (StudentActivity & { sequence: number })[]
+}
 export type AgentRunEventPage = {
   run: AgentRunControlSnapshot
   events: AgentRunEvent[]
