@@ -51,6 +51,7 @@ type SessionCatalogRow = {
 }
 
 type SessionCatalogPage = { sessions: SessionCatalogRow[]; next_before_session_id: string | null }
+type WorkbenchArchive = { archivedSessionIds: string[] }
 
 type HistoryWindow = {
   start: number
@@ -116,6 +117,17 @@ export const cpaWorkbenchApi = {
     const session = readData(await httpPost<AgentSessionCreateData>('/api/agent/session/create', {}))
     requireId(session.session_id)
     return session
+  },
+
+  async readArchives(signal?: AbortSignal) {
+    requireHttp()
+    return readData(await httpGet<WorkbenchArchive>('/api/agent/workbench/archives', undefined, undefined, signal))
+  },
+
+  async setArchived(sessionId: string, archived: boolean, signal?: AbortSignal) {
+    requireHttp()
+    return readData(await httpSend<WorkbenchArchive>('POST',
+      `/api/agent/session/${requireId(sessionId)}/workbench/archive`, { archived }, undefined, undefined, signal))
   },
 
   readInputs: async (sessionId: string, signal?: AbortSignal) => {

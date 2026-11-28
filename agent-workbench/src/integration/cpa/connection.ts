@@ -12,6 +12,7 @@ import { cpaWorkbenchApi } from './session-api'
 import { createSpeechRemote } from './speech'
 import { deliveryPath } from './native-activity'
 import type { ConversationInputReceipt } from '../../../../src/api/agentTask'
+import { ApiError } from '../../../../src/api/types'
 
 type Failure = { ok: false; error: { code: string; message: string; details: object } }
 const ok = (value: unknown) => ({ ok: true as const, value })
@@ -73,7 +74,8 @@ function promptContent(value: unknown) {
 
 const grantFor = (id: string) => ({
   resource: { kind: 'session', id },
-  actions: ['fileUploads/upload', 'session/cancel', 'session/follow', 'session/page', 'session/prompt', 'session/updateQueue', 'userQuestions/answer'],
+  actions: ['fileUploads/upload', 'session/cancel', 'session/follow', 'session/page', 'session/prompt', 'session/updateQueue',
+    'userQuestions/answer', 'workspace/archiveSession', 'workspace/unarchiveSession'],
 })
 
 /**
@@ -267,6 +269,30 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         // CPA sessions are ungrouped and have no Host working directory.
         return ok(undefined)
       }
+      if (endpoint === 'workspace/archiveSession' || endpoint === 'workspace/unarchiveSession') {
+        const options = requestArg(args)
+        const id = sessionKey(options.sessionId)
+        const archive = endpoint === 'workspace/archiveSession'
+        if (!owned.has(id) || Object.keys(options).some(key => key !== 'sessionId' && !(archive && key === 'stopActivity'))) {
+          return denied()
+        }
+        if (options.stopActivity !== undefined && options.stopActivity !== false) {
+          return denied('请先停止该会话的任务，再归档。')
+        }
+        await verifyOwner()
+        signal?.throwIfAborted()
+        try {
+          const result = await cpaWorkbenchApi.setArchived(id, archive, signal)
+          await verifyOwner()
+          signal?.throwIfAborted()
+          return ok({ archivedSessionIds: result.archivedSessionIds.map(sessionKey) })
+        } catch (error) {
+          signal?.throwIfAborted()
+          return denied(error instanceof ApiError && error.status === 409
+            ? '此会话还有未结算的输入或执行，请先完成或停止任务。'
+            : '未能确认会话归档状态，请重新打开会话列表。')
+        }
+      }
       if (endpoint === 'session/page') {
         const options = requestArg(args)
         return ok(await journal.page(addressKey(options.address), options, signal ?? new AbortController().signal))
@@ -434,7 +460,11 @@ export function makeCpaBridge(ownerId: string, initialSession?: string, referenc
         return
       } else if (endpoint === 'workspace/follow') {
         noArgs(args)
-        yield { type: 'baseline', value: { items: [], archivedSessionIds: [], pinnedSessionIds: [] } }
+        await verifyOwner()
+        const archives = await cpaWorkbenchApi.readArchives(signal)
+        await verifyOwner()
+        signal.throwIfAborted()
+        yield { type: 'baseline', value: { items: [], archivedSessionIds: archives.archivedSessionIds.map(sessionKey), pinnedSessionIds: [] } }
       } else {
         throw new Error('此项工作台事件尚未接入星途。')
       }
