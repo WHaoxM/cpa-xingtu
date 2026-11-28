@@ -39,3 +39,20 @@ export function adaptPendingQuestionCopy(packageId, original) {
   }
   return changed
 }
+
+// Adapt only the two Chinese running labels in the pinned native chat bundle.
+export function adaptRunningStatusCopy(packageId, original) {
+  if (packageId !== '@deepseek-ai/dsh-client-ui-chat') return original
+  let changed = original
+  for (const [key, from, to] of [
+    ['chat.deepDiving', '深度求索中', '正在处理'],
+    ['chat.deepDivingFor', '深度求索中，用时 {duration} ···', '正在处理，用时 {duration} ···'],
+  ]) {
+    const entry = `${JSON.stringify(key)}: ${JSON.stringify(from)}`
+    if (changed.split(entry).length !== 2) {
+      throw new Error(`Pinned chat bundle must have exactly one Chinese ${key} entry`)
+    }
+    changed = changed.replace(entry, `${JSON.stringify(key)}: ${JSON.stringify(to)}`)
+  }
+  return changed
+}
