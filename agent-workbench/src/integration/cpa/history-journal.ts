@@ -38,7 +38,9 @@ function displayEnd(message: Message, runId?: string): object {
         cpaRecorded: true, cpaPartial: true, ...duration }
       case 'failed': return { kind: 'error', error: { message: '此轮任务未完成。' }, cpaRecorded: true, ...duration }
       case 'needs_reconciliation': return { kind: 'error', error: { message: '此轮任务暂未完成。' }, cpaRecorded: true }
-      case 'cancelled': return { kind: 'interrupted', cpaRecorded: true, ...duration }
+      // A settled cancellation uses Harness's Stop presentation, not its
+      // interrupted-process crash message.
+      case 'cancelled': return { kind: 'aborted', reason: { kind: 'user' }, cpaRecorded: true, ...duration }
     }
   }
   switch (message.outcome?.status) {
