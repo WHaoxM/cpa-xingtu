@@ -38,6 +38,11 @@ const adapters = {
 `],
   ],
   '@deepseek-ai/dsh-client-ui-conversation': [
+    // Keep the original welcome layout; localize its title and badge for Xingtu.
+    ['"hero.headline": "探索未至之境",', '"hero.headline": "找到成长的下一步",'],
+    ['"hero.preview": "预览版",', '"hero.preview": "星途助手",'],
+    ['"hero.headline": "Into the Unknown",', '"hero.headline": "Find Your Next Step",'],
+    ['"hero.preview": "Preview",', '"hero.preview": "Xingtu Assistant",'],
     // Reuse the action behind the sidebar and keyboard shortcut on the home composer.
     ['selectWorkspace: (workspaceId) => workspaceNavigation.openWorkspace',
       'startCpaSession: () => workspaceNavigation.startSession(),\n\t\t\t\t\tselectWorkspace: (workspaceId) => workspaceNavigation.openWorkspace'],
