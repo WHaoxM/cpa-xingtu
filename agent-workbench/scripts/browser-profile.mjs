@@ -56,18 +56,3 @@ export function adaptRunningStatusCopy(packageId, original) {
   }
   return changed
 }
-
-export function useCpaExecutionClock(packageId, original) {
-  if (packageId !== '@deepseek-ai/dsh-client-ui-chat') return original
-  const nativeElapsed = 'const label = startTime === void 0 ? t("chat.deepDiving") : t("chat.deepDivingFor", { duration: formatRunDuration(Math.max(1e3, now - startTime), t).map((part) => part.text).join("") });'
-  const nativeReason = 'const reason = turn.end?.data.reason.kind;\n\t\t\tconst stopped = reason === "aborted" || reason === "interrupted";'
-  let bundle = original
-  for (const [from, to] of [
-    [nativeElapsed, 'const label = t("chat.deepDiving");'],
-    [nativeReason, nativeReason.replace('\n', '\n\t\t\tif (reason === "cpa/recorded-message" || reason === "cpa/execution") return null;\n')],
-  ]) {
-    if (bundle.split(from).length !== 2) throw new Error('Pinned chat clock carrier changed')
-    bundle = bundle.replace(from, to)
-  }
-  return bundle
-}

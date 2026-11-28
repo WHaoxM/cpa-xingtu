@@ -24,7 +24,7 @@ import {
 import { getAgentFileEvents, uploadAgentFile, type AgentFileMeta } from '../../../../src/api/agentMedia'
 import { getApiMode } from '../../../../src/api/config'
 import { ApiError, type ApiEnvelope } from '../../../../src/api/types'
-import { toStudentExecution, toWorkbenchEvent, type WorkbenchEvent } from './public-events'
+import { toWorkbenchEvent, type WorkbenchEvent } from './public-events'
 
 export type CareerAnalysis = {
   analysis_id: string
@@ -63,7 +63,7 @@ type HistoryAttachment =
   | { available: true; file_id: string; name: string; bytes: number }
   | { available: false }
 
-type WorkbenchHistoryMessage = AgentHistoryMessage & { input_attachments?: HistoryAttachment[]; execution?: unknown }
+type WorkbenchHistoryMessage = AgentHistoryMessage & { input_attachments?: HistoryAttachment[] }
 
 function requireHttp() {
   if (getApiMode() !== 'http') throw new Error('Harness 工作台需要已认证的星途后端，不能用演示会话代替。')
@@ -165,12 +165,12 @@ export const cpaWorkbenchApi = {
         window.end - window.start !== page.messages.length) {
       throw new Error('服务未返回可确认的历史分页边界。')
     }
-    const messages = page.messages.map(({ id, message_id, role, content, timestamp, created_at, parts, metadata, input_attachments, execution }) => {
+    const messages = page.messages.map(({ id, message_id, role, content, timestamp, created_at, outcome, parts, metadata, input_attachments }) => {
       const messageId = message_id ?? id
       if (!messageId || (role !== 'user' && role !== 'assistant')) throw new Error('服务未返回有效的历史消息身份。')
       return {
         messageId, role, content, timestamp: timestamp ?? created_at,
-        execution: toStudentExecution(execution),
+        outcome: outcome ?? metadata?.outcome,
         inputAttachments: input_attachments,
         legacyAttachmentNames: (parts ?? metadata?.parts_v1 ?? [])
           .flatMap(part => part.type === 'attachment' && part.title ? [part.title] : []),

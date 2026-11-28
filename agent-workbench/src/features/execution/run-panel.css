@@ -23,19 +23,6 @@
 .cpa-run-panel h2 { font-size: 16px; }
 .cpa-run-panel h3 { font-size: inherit; }
 .cpa-run-panel ol { padding-inline-start: 20px; }
-
-.cpa-execution-activity {
-  color: var(--dsw-alias-label-sec, #566271);
-  font-size: 13px;
-  line-height: 1.5;
-  padding: 6px 0;
-  overflow-wrap: anywhere;
-}
-.cpa-execution-activity :is(header, summary) { align-items: baseline; }
-.cpa-execution-activity :is(header, summary, li) > small { margin-inline-start: 10px; font-size: .92em; }
-.cpa-execution-activity > summary { cursor: pointer; width: fit-content; }
-.cpa-execution-activity > ol { margin: 5px 0 0; padding-inline-start: 21px; }
-.cpa-execution-activity[data-cpa-execution-status]:is(section) > ol { max-block-size: 8em; overflow-y: auto; }
 .cpa-run-secondary { color: var(--dsw-alias-label-secondary); }
 .cpa-run-setting { border-top: 1px solid var(--dsw-alias-border-l3); padding-block-start: 12px; }
 

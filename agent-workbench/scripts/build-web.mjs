@@ -3,7 +3,7 @@ import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'vite'
-import { adaptPendingQuestionCopy, adaptRunningStatusCopy, browserPackages, optionalUnusedSlots, useCpaExecutionClock } from './browser-profile.mjs'
+import { adaptPendingQuestionCopy, adaptRunningStatusCopy, browserPackages, optionalUnusedSlots } from './browser-profile.mjs'
 import { resolveWorkbenchUpstream, verifyWorkbenchBuild } from './check-upstream.mjs'
 import { adaptWorkspaceFreeSession } from './workspace-free-session.mjs'
 
@@ -64,7 +64,7 @@ const rows = browserPackages.map(path => {
     throw new Error(`Unsupported browser entry at ${path}`)
   }
   const main = adaptRunningStatusCopy(pkg.name, adaptPendingQuestionCopy(pkg.name,
-    adaptWorkspaceFreeSession(pkg.name, useCpaExecutionClock(pkg.name, cleanJs(from(dir, browser))))))
+    adaptWorkspaceFreeSession(pkg.name, cleanJs(from(dir, browser)))))
   const inject = spec.inject?.filter(dep => !optionalUnusedSlots.get(pkg.name)?.has(dep))
   const rev = shortHash(main)
   if (!main.includes('window.__ModuleLoader__.load(')) throw new Error(`Missing browser factory: ${pkg.name}`)
