@@ -1,4 +1,4 @@
-import { cpaWorkbenchApi, followWorkbenchSession } from './session-api'
+import { cpaWorkbenchApi, followWorkbenchSession, WorkbenchEventGap } from './session-api'
 import { canPreviewStatus, createAssistantPreview, type PreviewAnchor } from './assistant-preview'
 import { parseCpaRunTime } from './run-time'
 import type { ConversationInputBody, ConversationInputReceipt } from '../../../../src/api/agentTask'
@@ -169,6 +169,24 @@ function sleep(signal: AbortSignal, ms: number) {
   })
 }
 
+// The pinned Gateway recognizes this marker on Errors crossing a separately
+// bundled Connection. Its native RemoteJournalStream then opens a fresh
+// snapshot generation, retaining the last displayed window until replacement.
+class JournalGenerationLost extends Error {
+  readonly dshRemoteStreamFailure = { kind: 'carrier' } as const
+}
+
+function temporarilyUnavailable(error: unknown) {
+  return error instanceof ApiError &&
+    (error.kind === 'network' || [408, 429, 500, 502, 503, 504].includes(error.status))
+}
+
+function eventCursorLost(error: unknown) {
+  return error instanceof WorkbenchEventGap || (error instanceof ApiError && error.status === 409 &&
+    !!error.body && typeof error.body === 'object' && 'code' in error.body &&
+    error.body.code === 'AGENT_RUN_CONFLICT')
+}
+
 export function createHistoryJournal(
   observe: (
     sessionId: string, value: ConversationInputReceipt,
@@ -231,8 +249,9 @@ export function createHistoryJournal(
       // In that ordering read the same operation, not a match on message text.
       // Project rpcId with the first durable row so Harness can retire its echo.
       const receipt = item.inputId
-        ? await cpaWorkbenchApi.readInputReceipt(sessionId, item.inputId)
-        : (await cpaWorkbenchApi.readOperationReceipt(sessionId, item.key))?.receipt
+        ? await cpaWorkbenchApi.readInputReceipt(sessionId, item.inputId, signal)
+        : (await cpaWorkbenchApi.readOperationReceipt(sessionId, item.key, signal))?.receipt
+      signal.throwIfAborted()
       if (!receipt) continue
       item.inputId = receipt.input_id
       if (receipt.run_id) item.runId = receipt.run_id
@@ -386,7 +405,7 @@ export function createHistoryJournal(
       typeof request.throughSeq === 'number' ? request.throughSeq : Number.MAX_SAFE_INTEGER,
       typeof request.beforeSeq === 'number' ? request.beforeSeq - 1 : Number.MAX_SAFE_INTEGER,
     )
-    let window = await cpaWorkbenchApi.readHistory(sessionId)
+    let window = await cpaWorkbenchApi.readHistory(sessionId, undefined, signal)
     let groups: Group[] = []
     while (true) {
       signal.throwIfAborted()
@@ -394,7 +413,7 @@ export function createHistoryJournal(
         .filter(group => (group.rows[0]?.event.seq ?? Number.MAX_SAFE_INTEGER) <= cutoff)
       groups = [...current, ...groups]
       if (window.window.start === 0 || groups.length >= maxMessages || !window.window.before_message_id) break
-      const previous = await cpaWorkbenchApi.readHistory(sessionId, window.window)
+      const previous = await cpaWorkbenchApi.readHistory(sessionId, window.window, signal)
       if (previous.window.end !== window.window.start || !previous.messages.length) {
         throw new Error('读取较早消息时，历史窗口已变化。请重新打开会话。')
       }
@@ -407,18 +426,44 @@ export function createHistoryJournal(
     }
   }
 
+  function readCurrent(sessionId: string, signal: AbortSignal) {
+    signal.throwIfAborted()
+    return Promise.all([
+      cpaWorkbenchApi.readHistory(sessionId, undefined, signal),
+      cpaWorkbenchApi.readInputs(sessionId, signal),
+    ])
+  }
+
+  async function openSnapshot(sessionId: string, signal: AbortSignal) {
+    // A short offline interval can outlast the Gateway's immediate transport
+    // retry. The browser carrier stays installed; wait for actual owner reads
+    // here before admitting the new native generation. Nothing is resubmitted.
+    for (let delay = 500; ; delay = Math.min(delay * 2, 4000)) {
+      const generation = refreshGeneration.get(sessionId) ?? 0
+      try {
+        const [history, inputs] = await readCurrent(sessionId, signal)
+        await reconcileReceipts(sessionId, history, signal)
+        signal.throwIfAborted()
+        const groups = makeRecords(history, runId => admitted(sessionId, runId))
+        const tail = last(groups)
+        const watermark = (tail && last(tail.rows)?.event.seq) ?? -1
+        await projectInteractions(sessionId, inputs, watermark, signal)
+        signal.throwIfAborted()
+        publishSnapshot(sessionId, inputs, watermark)
+        return { history, inputs, groups, generation, tail, watermark }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (!temporarilyUnavailable(error)) throw error
+        await sleep(signal, delay)
+      }
+    }
+  }
+
   async function* follow(sessionId: string, request: { maxMessages?: unknown; assistantStream?: unknown }, signal: AbortSignal) {
-    signal.throwIfAborted()
-    let history = await cpaWorkbenchApi.readHistory(sessionId)
-    await reconcileReceipts(sessionId, history, signal)
-    const groups = makeRecords(history, runId => admitted(sessionId, runId))
+    const opening = await openSnapshot(sessionId, signal)
+    const { inputs, groups } = opening
+    let { history, generation, tail, watermark } = opening
     const records = groups.slice(-boundedCount(request.maxMessages))
-    let tail = last(groups)
-    let watermark = (tail && last(tail.rows)?.event.seq) ?? -1
-    const inputs = await cpaWorkbenchApi.readInputs(sessionId)
-    signal.throwIfAborted()
-    publishSnapshot(sessionId, inputs, watermark)
-    await projectInteractions(sessionId, inputs, watermark, signal)
     const userMessages = history.messages.filter(message => message.role === 'user' && !RUN_CONTROL_ID.test(message.messageId))
     const title = catalogTitle(sessionId) ??
       (history.window.start === 0 ? userMessages[0]?.content.trim().replace(/\s+/g, ' ').slice(0, 36) : undefined)
@@ -439,7 +484,6 @@ export function createHistoryJournal(
       assistantStream: { revision: 0 },
     }
     let state = inputs
-    let generation = refreshGeneration.get(sessionId) ?? 0
     const nextReadDelay = () => state.task?.active_run_id ? 1700 : 7800
     let nextRead = performance.now() + nextReadDelay()
     const preview = request.assistantStream === true ? createAssistantPreview() : undefined
@@ -468,13 +512,16 @@ export function createHistoryJournal(
         } catch (error) {
           if (feed.signal.aborted) return
           preview?.clear()
-          if (error && typeof error === 'object' && 'status' in error &&
-              [401, 403, 409].includes(Number(error.status))) {
-            fatal = error
+          if (!temporarilyUnavailable(error)) {
+            fatal = eventCursorLost(error)
+              ? new JournalGenerationLost('会话事件需要新的权威快照。', { cause: error })
+              : error
             wake(sessionId)
             return
           }
-          wake(sessionId, false)
+          // An SSE-only interruption need not replace a healthy journal.
+          // Wake the owner read and reconnect the feed at its applied cursor.
+          wake(sessionId)
           await sleep(feed.signal, 1600)
         }
       }
@@ -487,35 +534,35 @@ export function createHistoryJournal(
         if (fatal) throw fatal
         if (generation !== (refreshGeneration.get(sessionId) ?? 0) || performance.now() >= nextRead) {
           generation = refreshGeneration.get(sessionId) ?? 0
-          const [fresh, snapshot] = await Promise.all([
-            cpaWorkbenchApi.readHistory(sessionId), cpaWorkbenchApi.readInputs(sessionId),
-          ])
+          const [fresh, snapshot] = await readCurrent(sessionId, signal)
           signal.throwIfAborted()
           if (fatal) throw fatal
           state = snapshot
           nextRead = performance.now() + nextReadDelay()
           if (fresh.window.end !== history.window.end ||
+              fresh.window.preceding_assistants !== history.window.preceding_assistants ||
               last(fresh.messages)?.messageId !== last(history.messages)?.messageId) {
             await reconcileReceipts(sessionId, fresh, signal)
             signal.throwIfAborted()
             if (fatal) throw fatal
             const next = makeRecords(fresh, runId => admitted(sessionId, runId))
             if (tail && !next.some(group => group.ordinal === tail?.ordinal && group.id === tail?.id)) {
-              throw new Error('历史窗口已改变，无法沿旧序号继续。请重新打开该会话。')
+              throw new JournalGenerationLost('会话历史窗口需要新的权威快照。')
+            }
+            const additions = next.filter(group => group.ordinal > (tail?.ordinal ?? -1))
+            const entries = additions.flatMap(group => group.rows)
+            if (entries.some((entry, index) => entry.event.seq !== watermark + index + 1)) {
+              throw new JournalGenerationLost('会话历史序号需要新的权威快照。')
             }
             // Once authoritative history advances, retire the provisional
             // node before the new durable rows. Do not promote its text.
             preview?.anchor(undefined)
             if (preview) yield* [...preview.flush()]
-            for (const group of next) {
-              if (group.ordinal <= (tail?.ordinal ?? -1)) continue
-              for (const entry of group.rows) {
-                if (entry.event.seq !== watermark + 1) throw new Error('星途会话消息序号不连续，需要重新读取。')
-                watermark = entry.event.seq
-                yield entry
-              }
-              tail = group
+            for (const entry of entries) {
+              watermark = entry.event.seq
+              yield entry
             }
+            tail = last(additions) ?? tail
             history = fresh
           }
           preview?.anchor(previewAnchor(state, tail))
@@ -531,8 +578,12 @@ export function createHistoryJournal(
         await waitForUpdates(sessionId, signal, Math.max(0, nextRead - performance.now()))
       }
     } catch (error) {
+      if (signal.aborted) return
       preview?.clear()
-      if (preview && !signal.aborted) yield* [...preview.flush()]
+      if (preview) yield* [...preview.flush()]
+      if (temporarilyUnavailable(error)) {
+        throw new JournalGenerationLost('会话跟随暂时失联，等待权威快照。', { cause: error })
+      }
       throw error
     } finally {
       signal.removeEventListener('abort', cancelFeed)

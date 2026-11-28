@@ -36,7 +36,7 @@ function buildUrl(path: string, query?: Query): string {
 }
 
 async function parse<T>(res: Response): Promise<ApiEnvelope<T>> {
-  const text = await res.text()
+  const text = await res.text().catch(error => { throw toFriendlyApiError(error) })
   let body: unknown = null
   try {
     body = text ? JSON.parse(text) : null
@@ -55,10 +55,13 @@ async function parse<T>(res: Response): Promise<ApiEnvelope<T>> {
   return (body ?? { success: true }) as ApiEnvelope<T>
 }
 
-export async function httpGet<T = unknown>(path: string, query?: Query, extraHeaders?: Record<string, string>): Promise<ApiEnvelope<T>> {
+export async function httpGet<T = unknown>(
+  path: string, query?: Query, extraHeaders?: Record<string, string>, signal?: AbortSignal,
+): Promise<ApiEnvelope<T>> {
   const res = await fetchJson(buildUrl(path, query), {
     method: 'GET',
     headers: { Accept: 'application/json', ...extraHeaders },
+    signal,
   })
   return parse<T>(res)
 }
@@ -77,7 +80,7 @@ export async function httpSubscribe<T>(path:string, after:number, signal:AbortSi
   let buffer=''
   try{
     while(true){
-      const {done,value}=await reader.read()
+      const {done,value}=await reader.read().catch(error => { throw toFriendlyApiError(error) })
       if(done)return
       buffer=(buffer+decoder.decode(value,{stream:true})).replace(/\r\n/g,'\n')
       let boundary:number

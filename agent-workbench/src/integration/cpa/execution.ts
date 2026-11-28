@@ -45,7 +45,7 @@ function interactionMatches(row: RunInteraction, run: AgentRunControlSnapshot, s
 }
 
 export async function readExecution(sessionId: string, signal?: AbortSignal, snapshot?: ConversationInputReceipt) {
-  const { task, run } = snapshot ?? await cpaWorkbenchApi.readInputs(sessionId)
+  const { task, run } = snapshot ?? await cpaWorkbenchApi.readInputs(sessionId, signal)
   signal?.throwIfAborted()
   const lastStatus = task.turns?.find(turn => turn.run_id === task.last_run_id)?.status
   const inboxSize = task.inbox?.length ?? 0
@@ -58,7 +58,7 @@ export async function readExecution(sessionId: string, signal?: AbortSignal, sna
     throw new Error('当前任务身份尚不能核实。')
   }
   if (!waiting.has(run.status)) return { ...baseline, run, status: run.status }
-  const detail = await cpaWorkbenchApi.readInteractions(run.run_id)
+  const detail = await cpaWorkbenchApi.readInteractions(run.run_id, signal)
   signal?.throwIfAborted()
   if (!matchesSession(detail.run, sessionId, run.run_id)) throw new Error('任务交互与当前会话不一致。')
   const pending = waiting.has(detail.run.status) && !detail.run.cancel_requested && !detail.run.pause_requested

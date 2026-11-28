@@ -116,29 +116,29 @@ export const cpaWorkbenchApi = {
     return session
   },
 
-  readInputs: async (sessionId: string) => {
+  readInputs: async (sessionId: string, signal?: AbortSignal) => {
     requireHttp()
     requireId(sessionId)
-    return readData(await readConversationInputs(sessionId))
+    return readData(await readConversationInputs(sessionId, signal))
   },
 
-  async readInputReceipt(sessionId: string, inputId: string) {
+  async readInputReceipt(sessionId: string, inputId: string, signal?: AbortSignal) {
     requireHttp()
     const sid = requireId(sessionId)
     const receipt = readData(await httpGet<ConversationInputReceipt>(
-      `/api/agent/session/${sid}/inputs`, { input_id: inputId },
+      `/api/agent/session/${sid}/inputs`, { input_id: inputId }, undefined, signal,
     )).receipt
     if (receipt?.input_id !== inputId) throw new Error('输入接收记录与当前请求不一致。')
     return receipt
   },
 
-  async readOperationReceipt(sessionId: string, key: string) {
+  async readOperationReceipt(sessionId: string, key: string, signal?: AbortSignal) {
     requireHttp()
     const sid = requireId(sessionId)
     try {
       const state = readData(await httpGet<ConversationInputReceipt>(
         `/api/agent/session/${sid}/inputs`, undefined,
-        { 'Idempotency-Key': requireOperationKey(key), 'Cache-Control': 'no-cache' },
+        { 'Idempotency-Key': requireOperationKey(key), 'Cache-Control': 'no-cache' }, signal,
       ))
       if (!state.receipt?.input_id) throw new Error('服务未确认原发送操作的接收记录。')
       return state
@@ -149,14 +149,14 @@ export const cpaWorkbenchApi = {
     }
   },
 
-  async readHistory(sessionId: string, before?: Pick<HistoryWindow, 'before_message_id' | 'before_position'>) {
+  async readHistory(sessionId: string, before?: Pick<HistoryWindow, 'before_message_id' | 'before_position'>, signal?: AbortSignal) {
     requireHttp()
     const sid = requireId(sessionId)
     const page = readData(await httpGet<{ messages: WorkbenchHistoryMessage[]; history_window: HistoryWindow }>(
       `/api/agent/session/${sid}/history`, {
         limit: 100, view: 'window', before_message_id: before?.before_message_id,
         before_position: before?.before_position,
-      },
+      }, undefined, signal,
     ))
     const window = page.history_window
     if (!window || !Number.isSafeInteger(window.start) || !Number.isSafeInteger(window.end) ||
@@ -239,10 +239,10 @@ export const cpaWorkbenchApi = {
     return readData(await controlAgentRun(control.task_id, control, requireOperationKey(key)))
   },
 
-  async readInteractions(runId: string) {
+  async readInteractions(runId: string, signal?: AbortSignal) {
     requireHttp()
     requireId(runId)
-    return readData(await readRunInteractions(runId))
+    return readData(await readRunInteractions(runId, signal))
   },
 
   async answerInteraction(runId: string, answer: InteractionAnswer, userOperationKey: string) {
@@ -315,6 +315,8 @@ export type FollowOptions = {
   ready?: () => void
 }
 
+export class WorkbenchEventGap extends Error {}
+
 /**
  * Follow a single CPA session and advance only after a frame is applied.
  * The owner/session binding controls the abort signal and stores the last
@@ -331,7 +333,7 @@ export async function followWorkbenchSession(sessionId: string, options: FollowO
       throw new Error('会话事件游标格式不正确。')
     }
     if (frame.session_seq <= cursor) return
-    if (frame.session_seq !== cursor + 1) throw new Error('会话事件不连续，请从权威记录恢复后续接。')
+    if (frame.session_seq !== cursor + 1) throw new WorkbenchEventGap('会话事件游标不连续。')
     await options.apply(toWorkbenchEvent(frame))
     cursor = frame.session_seq
   }, () => {

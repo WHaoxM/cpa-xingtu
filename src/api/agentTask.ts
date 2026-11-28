@@ -123,12 +123,14 @@ export type InteractionAnswer={request_id:string;contract_revision:number;plan_v
 export type ConversationInputReceipt={task:TaskContext;receipt?:{input_id:string;status:string;run_id?:string};run:AgentRunControlSnapshot|null;warning?:string|null}
 export type ConversationInputBody={message:string;attachment_ids:string[];expected_revision:number;settings:UnifiedTurnOptions}
 export type InboxMutation={action:'edit'|'remove'|'stop'|'continue';expected_revision:number;input_id?:string;message?:string}
-export const readConversationInputs=(id:string)=>httpGet<ConversationInputReceipt>(`${session(id)}/inputs`)
+export const readConversationInputs=(id:string,signal?:AbortSignal)=>
+  httpGet<ConversationInputReceipt>(`${session(id)}/inputs`,undefined,undefined,signal)
 export const submitConversationInput=(id:string,payload:ConversationInputBody,key:string)=>httpSend<ConversationInputReceipt>(
  'POST',`${session(id)}/inputs`,payload,undefined,{'Idempotency-Key':key})
 export const mutateConversationInbox=(id:string,payload:InboxMutation,key:string)=>httpSend<ConversationInputReceipt>(
  'PUT',`${session(id)}/inputs`,payload,undefined,{'Idempotency-Key':key})
-export const readRunInteractions=(run:string)=>httpGet<{interactions:RunInteraction[];run:AgentRunControlSnapshot}>(`${runPath(run)}/interactions`)
+export const readRunInteractions=(run:string,signal?:AbortSignal)=>
+  httpGet<{interactions:RunInteraction[];run:AgentRunControlSnapshot}>(`${runPath(run)}/interactions`,undefined,undefined,signal)
 export const answerRunInteraction=(run:string,payload:InteractionAnswer,key:string)=>httpSend<{
  interactions:RunInteraction[];run:AgentRunControlSnapshot;receipt:RunInteraction
 }>('POST',`${runPath(run)}/interactions`,payload,undefined,{'Idempotency-Key':key})
