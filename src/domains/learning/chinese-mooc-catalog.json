@@ -1,5 +1,31 @@
 [
   {
+    "course_id": "mooc-HNPI-1003369034",
+    "title": "仓储与配送管理实务",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/e0504fffe61d40628acd78e48ce53fa5.jpg",
+    "description": "河南工业职业技术大学：模拟配送中心接单后的仓储与配送流程。综合实训对应作业计划编制、出入库组织与库存盘点等岗位任务。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/HNPI-1003369034",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-JLTU-1001752162",
+    "title": "前厅服务与管理",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/B729F601919A01EE238E04D1C8313BA9.png?imageView&thumbnail=510y288&quality=100",
+    "description": "南京旅游职业学院：沿酒店对客服务流程学习客房预订、礼宾与总台接待；课程按岗位任务组织，有教学酒店前厅工作人员演示技能操作。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/JLTU-1001752162",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-HUST-1001907003",
     "title": "软件测试与质量",
     "category": "中文大学课程",
