@@ -1,5 +1,44 @@
 [
   {
+    "course_id": "mooc-HZIC-1205903804",
+    "title": "服务营销",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/790ba32a84aa4236a90918f774d14fd6.jpg",
+    "description": "浙江工商大学：围绕顾客需求与体验，学习服务营销中的价值共创思路。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/HZIC-1205903804",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-HUST-1002750003",
+    "title": "财务报表分析",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/fa7cab33fc5944218401cf39456ca334.png",
+    "description": "华中科技大学：使用企业财报案例解读经营结果与财务状况，学习评价财务绩效和识别报表异常迹象。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/HUST-1002750003",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-HNU-1205721820",
+    "title": "消费者行为学",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/87f3e4992f6a40c8bc7b0feea644d416.png",
+    "description": "湖南大学：从消费热点案例学习分析影响购买决定的内外部因素，理解消费者行为研究方法。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/HNU-1205721820",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-SEU-1474212197",
     "title": "质量控制",
     "category": "中文大学课程",
