@@ -1,5 +1,57 @@
 [
   {
+    "course_id": "mooc-HUST-1001907003",
+    "title": "软件测试与质量",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/095E71D8B752E264D8AE4AA9421E81BB.jpg?imageView&thumbnail=426y240&quality=100",
+    "description": "华中科技大学：根据用户需求开展功能测试设计，比较黑盒和白盒方法，尝试借助测试工具实施部分自动化。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/HUST-1001907003",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-SWUFE-1450189229",
+    "title": "数据可视化",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/ED062CA31179F45383708E101EB2E2EF.JPG?imageView&thumbnail=510y288&quality=100",
+    "description": "西南财经大学：从业务场景出发选择图表，用可视化探索数据并向读者讲述分析结论。课程涉及 Python，面向无先修背景的学习者。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/SWUFE-1450189229",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-ZZU-1461124162",
+    "title": "数据可视化",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/E5610C03B0067182C259AA7A412583B4.png?imageView&thumbnail=510y288&quality=100",
+    "description": "郑州大学：学习使用网页和软件展示时变、空间、层次网络或文本数据，通过动手实践练习团队分工与表达。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/ZZU-1461124162",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-BUPT-1003557005",
+    "title": "软件项目管理",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/1D86CCF8C169C5F824A3876E7FE5EAA3.jpg?imageView&thumbnail=510y288&quality=100",
+    "description": "北京邮电大学：在项目式教学、案例分析和小组讨论中学习规划软件项目、分析需求并控制执行进度；官网未给出公开作业模板。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/BUPT-1003557005",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-HZIC-1205903804",
     "title": "服务营销",
     "category": "中文大学课程",
