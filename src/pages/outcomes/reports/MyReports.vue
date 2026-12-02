@@ -30,12 +30,23 @@ const kinds: ShelfKind[] = ['portrait', 'career']
 const portraitList = computed(() => isHttpMode ? shelves.portrait.books : reportStore.portraitRecords)
 const careerList = computed(() => isHttpMode ? shelves.career.books : reportStore.careerRecords)
 const books = (kind: ShelfKind) => kind === 'portrait' ? portraitList.value : careerList.value
-const overlayVisible = ref(false), overlayRecord = ref<ReportRecord | null>(null)
-const overlayType = ref<ShelfKind | null>(null), overlayOrigin = ref({ x: 0, y: 0 })
+const overlayRecord = ref<ReportRecord | null>(null)
+const overlayOrigin = ref({ x: 0, y: 0 })
 const analysisResult = ref<AIAnalysisResult | null>(null), showResultCard = ref(false)
 const guideVisible = ref(false)
 const shownBook = computed(() => isHttpMode ? library.overlayBook.value : overlayRecord.value)
-const shown = computed(() => isHttpMode ? !!library.selection.value && !!userStore.currentUser : overlayVisible.value)
+const shown = computed(() => !!library.selection.value && !!userStore.currentUser && (isHttpMode || !!overlayRecord.value))
+watch(() => {
+  const selected = library.selection.value
+  return !isHttpMode && selected && !selected.invalid ? books(selected.kind).find(item => item.id === selected.id) : undefined
+}, async (record, _, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  overlayRecord.value = record ?? null
+  if (!record) return
+  const data = await reportStore.fetchReportDetailById(record.id).catch(() => null)
+  if (current && data?.id === record.id) overlayRecord.value = data
+}, { immediate: true })
 const portraitDetail = computed(() => detail.book?.source === 'portrait_snapshot'
   ? detail.book.snapshot as unknown as PortraitSnapshot : null)
 const readingActionLoading = ref(false), readingActionError = ref(''), currentPortraitReady = ref(false)
@@ -90,13 +101,9 @@ async function onBookFlyOut(payload: { record: ReportRecord; originX: number; or
   if (isHttpMode && !books(payload.type).some(item => item.id === payload.record.id)) return
   overlayOrigin.value = { x: payload.originX, y: payload.originY }
   guideVisible.value = false
-  if (isHttpMode) { await library.open(payload.record); return }
-  const data = await reportStore.fetchReportDetailById(payload.record.id)
-  overlayRecord.value = data ?? payload.record
-  overlayType.value = payload.type; overlayVisible.value = true
+  await library.open(payload.record)
 }
 function closeOverlay() {
-  if (isHttpMode) {
     const selected = library.selection.value
     void library.close().then(async () => {
       await nextTick()
@@ -105,9 +112,6 @@ function closeOverlay() {
       const heading = document.querySelector<HTMLElement>(`[data-shelf="${selected?.kind || 'portrait'}"] .bookcase-label`)
       ;(book || heading)?.focus()
     })
-    return
-  }
-  overlayVisible.value = false; overlayRecord.value = null; overlayType.value = null
 }
 function removeAndCloseOverlay(id: string) { if (!isHttpMode) { reportStore.removeRecord(id); closeOverlay() } }
 function askAboutServerReport(id: string) {
@@ -164,7 +168,7 @@ onMounted(async () => {
       </section>
     </div>
 
-    <BookOpenOverlay :visible="shown" :record="shownBook" :type="isHttpMode ? library.selection.value?.kind || null : overlayType" :server-mode="isHttpMode"
+    <BookOpenOverlay :visible="shown" :record="shownBook" :type="library.selection.value?.kind || null" :server-mode="isHttpMode"
       :origin-x="overlayOrigin.x" :origin-y="overlayOrigin.y" @close="closeOverlay" @remove="removeAndCloseOverlay">
       <div v-if="detail.loading" class="reading-state" role="status"><Icon icon="lucide:book-open" :width="26" /><h2>正在打开这份报告</h2><p>稍等片刻，正在取回你保存的内容。</p></div>
       <div v-else-if="detail.error" class="reading-state" role="alert"><h2>暂时无法阅读</h2><p>{{ detail.error }}</p><button @click="library.readSelection()">重新读取</button><button @click="closeOverlay">返回书架</button></div>

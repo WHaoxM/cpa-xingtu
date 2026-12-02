@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores'
 import D3Treemap from '@/shared/visualization/D3Treemap.vue'
 import { Icon } from '@iconify/vue'
-import { readCourseCatalog, readLearningCourse, readChapterRecords, saveProgress } from '@/api/learning'
+import { readCourseCatalog, readLearningCourse, readChapterRecords, writeChapter } from '../courses'
 import type { LearningCourse, LearningChapter, ChapterRecord, CourseCategoryOption } from '@/api/learning'
 
 const route = useRoute(), router = useRouter(), user = useUserStore()
@@ -124,7 +124,7 @@ async function toggle(chapter: LearningChapter) {
   saving.value = String(chapter.id); saveMessage.value = ''
   let errorText = '', sourceMissing = false
   try {
-    const res = await saveProgress({course_id: cid, chapter_id: String(chapter.id), progress: completed ? 100 : 0, completed})
+    const res = await writeChapter(id,{course_id: cid, chapter_id: String(chapter.id), progress: completed ? 100 : 0, completed})
     if (!res.success) throw new Error('服务端未确认保存')
   } catch (error) {
     errorText = message(error)

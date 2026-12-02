@@ -26,7 +26,7 @@ export function useReportBookshelves(owner: () => string, route: RouteLocationNo
     const { snapshot_id, report_id } = route.query
     if (snapshot_id === undefined && report_id === undefined) return null
     if ((snapshot_id !== undefined && report_id !== undefined) ||
-      (snapshot_id !== undefined && (typeof snapshot_id !== 'string' || !/^ps_[0-9a-f]{32}$/.test(snapshot_id))) ||
+      (snapshot_id !== undefined && (typeof snapshot_id !== 'string' || !snapshot_id.trim() || snapshot_id.length > 128 || (enabled && !/^ps_[0-9a-f]{32}$/.test(snapshot_id)))) ||
       (report_id !== undefined && (typeof report_id !== 'string' || !report_id.trim() || report_id.length > 128))) {
       return { kind: 'career' as ShelfKind, id: '', invalid: true }
     }
@@ -107,7 +107,7 @@ export function useReportBookshelves(owner: () => string, route: RouteLocationNo
     shelf.limit = limit; shelf.page = 1; void load(kind)
   }
   function open(book: ReportRecord) {
-    if (!enabled || !alive || !owner()) return
+    if (!alive || !owner()) return
     const query = { ...route.query }; delete query.report_id; delete query.snapshot_id
     query[book.type === 'portrait' ? 'snapshot_id' : 'report_id'] = book.id
     return router.push({ name: 'student-my-reports', query })

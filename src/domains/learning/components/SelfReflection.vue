@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores'
-import { listReflectionDirections, getReflectionQuestionnaire, getLatestReflection, saveSelfReflection } from '@/api/career'
+import { listReflectionDirections, getReflectionQuestionnaire, getLatestReflection, saveSelfReflection, practiceGaps } from '../reflection'
 import type { ReflectionDirection, ReflectionQuestionnaire, ReflectionRecord, ReflectionSubmission } from '@/api/career'
 
 const user = useUserStore(), owner = computed(() => user.currentUser?.id || '')
@@ -112,7 +112,7 @@ async function submit() {
   const sent = pending.value
   busy.value = true; error.value = ''; notice.value = ''; versionChanged.value = false
   try {
-    const env = await saveSelfReflection(sent)
+    const env = await saveSelfReflection(id,sent)
     if (!active(id, epoch)) return
     const saved = validateRecord(env.data)
     if (!env.success || !saved.reflection || saved.submission_id !== sent.submission_id) throw Error('本次保存尚未核验。')
@@ -120,7 +120,7 @@ async function submit() {
     if (!active(id, epoch)) return
     if (!reread) throw Error('保存响应已收到，但暂未读回记录。')
     if (reread.assessment_id === saved.assessment_id && reread.submission_id === sent.submission_id) {
-      showSaved(reread, '已保存，并从服务端读回本次回答。')
+      showSaved(reread, '已保存，并已读回本次回答。')
     } else {
       showSaved(reread, '本次提交已保存；另一页面还有更新的提交，当前展示的是最近一次记录。')
     }
@@ -203,6 +203,11 @@ onBeforeUnmount(() => { alive = false; ++generation; window.removeEventListener(
       </section>
     </template>
   </main>
+  <details v-if="phase === 'result' && snapshot && practiceGaps(snapshot).length">
+    <summary>查看示例方向的逐项练习差距（不是岗位匹配评分）</summary>
+    <p v-for="skill in practiceGaps(snapshot)" :key="skill.label">{{ skill.label }} · 自评 {{ skill.level }} / 示例目标 {{ skill.target }}</p>
+    <RouterLink to="/app/student/career-navigation">前往职途导航</RouterLink>
+  </details>
 </template>
 
 <style scoped>

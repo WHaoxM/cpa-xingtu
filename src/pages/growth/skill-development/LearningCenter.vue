@@ -18,7 +18,7 @@ import { renderMarkdown } from '@/utils/markdown'
 import { setActionPlanStepCompleted, saveActionPlanStepEvidence } from '@/api/agent'
 import { uploadAgentFile } from '@/api/agentMedia'
 import { getApiMode } from '@/api/config'
-import HttpCourseLibrary from '@/domains/learning/components/HttpCourseLibrary.vue'
+import CourseLibrary from '@/domains/learning/components/CourseLibrary.vue'
 
 const httpCourses = getApiMode() === 'http'
 
@@ -623,7 +623,9 @@ const chordResult = computed(() => {
     </section>
 
     <!-- ═══ 分类筛选栏 ═══ -->
-    <HttpCourseLibrary v-if="httpCourses && !hasArtifactQuery" />
+    <CourseLibrary v-if="!hasArtifactQuery" />
+    <details v-if="!httpCourses && (!hasArtifactQuery || artifactReady)" :open="!!fromRole || artifactReady">
+    <summary>探索岗位关联的示例学习资源</summary>
     <nav v-if="!httpCourses && (!hasArtifactQuery || artifactReady)" class="lc-filters">
       <button
         class="lc-filter-btn"
@@ -739,6 +741,7 @@ const chordResult = computed(() => {
         class="lc-pagination"
       />
     </section>
+    </details>
   </div>
 </template>
 
