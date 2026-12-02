@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-GZPYP-1449636161",
+    "title": "商业银行综合柜台业务",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/96bf7407012b4944991e84dd66a1752e.jpg",
+    "description": "广州职业技术大学：面向银行柜员岗位，以业务云实训平台模拟个人活期储蓄开户、挂失、支付结算及日终扎账等操作。课程页公开列出任务，未验证实训平台登录权限。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/GZPYP-1449636161",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-HNPI-1003369034",
     "title": "仓储与配送管理实务",
     "category": "中文大学课程",
