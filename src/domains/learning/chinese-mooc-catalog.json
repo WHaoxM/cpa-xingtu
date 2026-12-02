@@ -1,5 +1,44 @@
 [
   {
+    "course_id": "mooc-SEU-1474212197",
+    "title": "质量控制",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/122f9bf0c7584453b746beae8a005c76.png",
+    "description": "东南大学：以生产系统为对象学习质量设计和控制，配有国内外案例与课程设计或实验。课程页明确实验占总评50%；未列出具体实验题目。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/SEU-1474212197",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-BIT-1463064162",
+    "title": "生产计划与控制",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://nos.netease.com/edu-image/3a1dc9151fbe48c9a0c3b0cffcbda20e.png",
+    "description": "北京理工大学：学习按物料清单推算生产需求以及计划排序、库存控制。除线上内容外，团队安排实验类作业及分组研究选题，未公开作业题单。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/BIT-1463064162",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-SDCJDX-1449597161",
+    "title": "供应链管理",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/d914dfa96cbb43da8296dc508cac2754.png",
+    "description": "山东财经大学：围绕供应链决策学习管理方法，课程页明确列出高端装备制造业的延迟供应链决策虚拟仿真实验。已核实课程页列项，未验证外部实验平台能否登录运行。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/SDCJDX-1449597161",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-WHUT-1003632007",
     "title": "设计概论",
     "category": "中文大学课程",
