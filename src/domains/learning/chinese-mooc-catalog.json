@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-NTVU-1001752185",
+    "title": "建筑工程计量与计价",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://nos.netease.com/edu-image/a877de208b5d44d89fa1a128ef8bbd62.JPG",
+    "description": "南通职业大学：以实际工程为例，从施工图计算分部分项工程量，编制工程量清单，再按定额和价格资料计算综合单价与分项费用。包含软件操作演示与 BIM 仿真动画，建议先具备识图基础。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/NTVU-1001752185",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-NJCIT-1471759167",
     "title": "智能生产线数字化设计与仿真",
     "category": "中文大学课程",
