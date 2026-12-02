@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-HBGYZYJSXY-1003785004",
+    "title": "环境监测",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/920CE8BF9F8A673779ADCCCD61E51013.jpg?imageView&thumbnail=510y288&quality=100",
+    "description": "河北工业职业技术大学：以河流监测等典型项目学习拟定监测方案、布点采集水样、保存与预处理样品、分析数据并填写监测报告，贯穿质量控制。未验证线下仪器及实验场地的开放条件。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/HBGYZYJSXY-1003785004",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-SZPT-1466007161",
     "title": "版面设计",
     "category": "中文大学课程",
