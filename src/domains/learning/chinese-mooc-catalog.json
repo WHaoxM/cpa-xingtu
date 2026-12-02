@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-NTVU-1206690823",
+    "title": "基础会计",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/22fc41173cd94602b1ce52a1658e7adb.png",
+    "description": "南通职业大学：以公司一个月的简单经济业务做综合实训：先建账，填制并审核原始凭证和记账凭证，再登记账簿、编制报表及装订凭证。未核实课程作业提交权限。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/NTVU-1206690823",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-NTVU-1001752185",
     "title": "建筑工程计量与计价",
     "category": "中文大学课程",
