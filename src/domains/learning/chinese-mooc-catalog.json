@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-KFU-1449393162",
+    "title": "审计实务",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/D02C17EFD6AFAF2143D6493632B773AB.JPG?imageView&thumbnail=510y288&quality=100",
+    "description": "开封大学：通过审计证据与工作底稿单元作业，学习收集整理证据、编制和复核工作底稿；课程也训练按业务循环实施实质性审计程序。未核实作业提交权限。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/KFU-1449393162",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-NTVU-1206690823",
     "title": "基础会计",
     "category": "中文大学课程",
