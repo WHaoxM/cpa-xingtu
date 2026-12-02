@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-GDQY-1207245801",
+    "title": "会展服务",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/B114CEE8792A2988B692EA087686A795.jpg?imageView&thumbnail=510y288&quality=100",
+    "description": "广东轻工职业技术大学：按展前筹备、现场服务与展后服务组织参展活动，学习从项目需求确定主题、选择展品、联系客户；会议模块涉及安排议程、选择与布置场地。未验证实际会场或作业提交权限。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/GDQY-1207245801",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-HBGYZYJSXY-1003785004",
     "title": "环境监测",
     "category": "中文大学课程",
