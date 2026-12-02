@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "check:boundaries": "node tools/check-frontend-boundaries.mjs",
     "predev": "npm run build:harness-workbench",
     "dev": "vite --open",
     "dev:mock": "vite --mode demo --open",

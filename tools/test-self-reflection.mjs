@@ -4,7 +4,7 @@ import test from 'node:test'
 import {parse,compileScript} from '@vue/compiler-sfc'
 import ts from 'typescript'
 import {reactive,nextTick} from 'vue'
-const {descriptor}=parse(readFileSync(new URL('../src/components/learning/HttpSelfReflection.vue',import.meta.url),'utf8'))
+const {descriptor}=parse(readFileSync(new URL('../src/domains/learning/components/HttpSelfReflection.vue',import.meta.url),'utf8'))
 const code=ts.transpileModule(compileScript(descriptor,{id:'reflection-test'}).content,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText
   .replace(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"];?/g,(_,names,source)=>source==='vue'
     ? `import {${names}} from ${JSON.stringify(import.meta.resolve('vue'))};` : `const {${names}}=globalThis.__reflectionTest;`)

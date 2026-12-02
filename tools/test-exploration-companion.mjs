@@ -78,7 +78,7 @@ test('an older identical message is not proof that a lost submission was saved',
 })
 test('page retains original overview and uses real events rather than a fake percentage',()=>{
  assert.match(source,/readAnalysisEvents/);assert.doesNotMatch(source,/chat\/stream|setInterval|Math\.random/)
- const workspace=readFileSync(new URL('../src/components/career/CareerExplorationWorkspace.vue',import.meta.url),'utf8')
+ const workspace=readFileSync(new URL('../src/domains/market/components/CareerExplorationWorkspace.vue',import.meta.url),'utf8')
  assert.match(workspace,/<ExplorationCompanion/);assert.doesNotMatch(workspace,/@submit\.prevent="start"|@submit\.prevent="review"/)
 })
 test('resume comparison does not claim practice records were read before a trial',async()=>{

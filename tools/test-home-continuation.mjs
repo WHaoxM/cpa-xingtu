@@ -52,7 +52,7 @@ const data = (resume={...base,based_on_previous_upload:false,confirmation_task_i
 })
 
 async function lifecycle() {
-  const {descriptor}=parse(readFileSync(new URL('../src/views/student/StudentDashboardHome.vue',import.meta.url),'utf8'))
+  const {descriptor}=parse(readFileSync(new URL('../src/domains/home/components/StudentDashboardHome.vue',import.meta.url),'utf8'))
   const script=compileScript(descriptor,{id:'home-owner-lifecycle'}).content.replace(/^import .*$/gm,'')
   const requests=[],routes=[],cleanups=[]
   const store=vue.reactive({currentUser:{id:'owner-a',name:'同学'}})

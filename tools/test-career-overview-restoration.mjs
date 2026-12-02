@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {transform} from 'esbuild'
 
 test('HTTP default retains the original overview instead of substituting the trial workspace',()=>{
-  const page=readFileSync(new URL('../src/views/student/CareerAnalysis.vue',import.meta.url),'utf8')
+  const page=readFileSync(new URL('../src/pages/explore/career-analysis/CareerAnalysis.vue',import.meta.url),'utf8')
   assert.match(page,/<CareerExplorationWorkspace v-if="showExploration"/)
   assert.doesNotMatch(page,/<CareerExplorationWorkspace v-if="getApiMode\(\) === 'http' && !artifactId"/)
 })

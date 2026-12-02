@@ -5,7 +5,7 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 import {transform} from 'esbuild'
 import * as vue from 'vue'
 
-const path='../src/components/career/CareerExplorationWorkspace.vue'
+const path='../src/domains/market/components/CareerExplorationWorkspace.vue'
 const source=readFileSync(new URL(path,import.meta.url),'utf8')
 const {descriptor}=parse(source)
 let compiled=(await transform(compileScript(descriptor,{id:'exploration-tests'}).content,{loader:'ts',format:'esm'})).code
@@ -114,7 +114,7 @@ test('successful human decision reveals the saved decision rather than only a to
 })
 
 test('both original page and exploration reuse the original stylesheet',()=>{
-  const page=readFileSync(new URL('../src/views/student/CareerAnalysis.vue',import.meta.url),'utf8')
+  const page=readFileSync(new URL('../src/pages/explore/career-analysis/CareerAnalysis.vue',import.meta.url),'utf8')
   assert.match(page,/<style scoped src="\.\/careerAnalysis.css"/)
   assert.match(source,/<style scoped src="\.\.\/\.\.\/views\/student\/careerAnalysis.css"/)
   assert.match(page,/if\(showExploration.value\)return/)

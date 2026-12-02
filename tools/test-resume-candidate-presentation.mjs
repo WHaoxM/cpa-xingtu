@@ -5,7 +5,7 @@ import ts from 'typescript'
 import {computed,ref} from 'vue'
 
 function projection(profile){
- const page=readFileSync(new URL('../src/views/student/CareerNavigation.vue',import.meta.url),'utf8')
+ const page=readFileSync(new URL('../src/pages/explore/career-navigation/CareerNavigation.vue',import.meta.url),'utf8')
  const source=page.slice(page.indexOf('const CANDIDATE_LABELS'),page.indexOf('const candidateSkills'))
  const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
  return new Function('computed','resumeCandidate',js+';return {candidateFields,candidateSemanticFacts}')(computed,ref({candidate_profile:profile}))
@@ -31,7 +31,7 @@ test('facts the server already marked invalid are not presented as valid student
 })
 
 test('missing evidence labels stay friendly and deduplicate unknown future fields',()=>{
- const page=readFileSync(new URL('../src/views/student/CareerNavigation.vue',import.meta.url),'utf8')
+ const page=readFileSync(new URL('../src/pages/explore/career-navigation/CareerNavigation.vue',import.meta.url),'utf8')
  const source=page.slice(page.indexOf('const missingFactLabels'),page.indexOf('const missingFactKeys'))
  const js=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
  const labels=fields=>new Function('computed','partialPortrait','FACT_LABELS',js+';return missingFactLabels.value')(

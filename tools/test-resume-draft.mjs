@@ -5,7 +5,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import { transform } from 'esbuild'
 import { reactive, ref, nextTick } from 'vue'
 
-const source = readFileSync(new URL('../src/views/student/ResumeBuilder.vue', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../src/pages/outcomes/resume/ResumeBuilder.vue', import.meta.url), 'utf8')
 const script = compileScript(parse(source).descriptor, { id: 'draft-contract' }).content
 const names = []
 const injected = script.replace(/^import\s+(.+?)\s+from\s+['"]([^'"]+)['"];?\s*$/gm, (line, spec, path) => {

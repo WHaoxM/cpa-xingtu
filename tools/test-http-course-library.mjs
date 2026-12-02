@@ -5,7 +5,7 @@ import { parse, compileScript } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { reactive, nextTick } from 'vue'
 
-const { descriptor } = parse(readFileSync(new URL('../src/components/learning/HttpCourseLibrary.vue', import.meta.url), 'utf8'))
+const { descriptor } = parse(readFileSync(new URL('../src/domains/learning/components/HttpCourseLibrary.vue', import.meta.url), 'utf8'))
 const code = ts.transpileModule(compileScript(descriptor, {id: 'course-contract'}).content, {
   compilerOptions: {module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022},
 }).outputText.replace(/import D3Treemap from [^;]+;/, 'const D3Treemap = {};').replace(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"];?/g, (_, names, src) =>

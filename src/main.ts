@@ -24,12 +24,13 @@ use([
 ])
 
 import App from './App.vue'
-import router from './router'
+import router from './app/router'
 import pinia from './stores/pinia'
 import { useThemeStore } from './stores/theme'
-import { seedResumeStore } from '@/mock/resumeSeed'
+import { getApiMode } from '@/api/config'
+import { initializeDemoScenario } from '@/demo/student'
 
-seedResumeStore()
+if (getApiMode() === 'mock') initializeDemoScenario()
 
 const app = createApp(App)
 

@@ -9,8 +9,8 @@ import { JOB_PORTRAITS, getGrowthPlan, type SevenDim } from '@/mock/careerReport
 import type { AbilityDimension, PersonInfo } from '@/composables/useAgentPortrait'
 import { useUserStore } from '@/stores'
 import { mockUsers } from '@/mock/data'
-import D3RadarChart from '@/components/charts/D3RadarChart.vue'
-import type { RadarDatum } from '@/components/charts/D3RadarChart.vue'
+import D3RadarChart from '@/shared/visualization/D3RadarChart.vue'
+import type { RadarDatum } from '@/shared/visualization/D3RadarChart.vue'
 
 const props = defineProps<{
   visible: boolean

@@ -103,13 +103,13 @@ test('the three live pages bind guarded CTAs to the shared handoff', async () =>
     ['CareerReport', 'hasServerReports', '与 Agent 讨论已有报告'],
     ['Favorites', 'hasServerSavedJobs', '与 Agent 讨论已收藏岗位'],
   ]) {
-    const path = resolve(root, `src/views/student/${page}.vue`)
+    const path = resolve(root, `src/pages/outcomes/${page === 'Favorites' ? 'saved-jobs' : 'reports'}/${page}.vue`)
     const sfc = parse(await readFile(path, 'utf8'), { filename: path }).descriptor
     assert.match(sfc.template.content, new RegExp(`v-if="[^"]*${guard}`))
     assert.ok(sfc.template.content.includes(label), `${page} CTA label missing`)
     assert.match(sfc.scriptSetup.content, /openAgentWithResource\(/)
   }
-  const detailPath = resolve(root, 'src/components/reports/ServerReportDetail.vue')
+  const detailPath = resolve(root, 'src/domains/reports/components/ServerReportDetail.vue')
   const detail = parse(await readFile(detailPath, 'utf8'), { filename: detailPath }).descriptor
   assert.ok(detail.template.content.includes('问问这份报告'))
 })

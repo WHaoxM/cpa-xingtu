@@ -6,7 +6,7 @@ import { transform } from 'esbuild'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 
 const load = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-const layout = load('../src/components/reports/ReportReadingLayout.vue')
+const layout = load('../src/domains/reports/components/ReportReadingLayout.vue')
 const script = 'const {computed,nextTick,ref,watch,onBeforeUnmount}=globalThis.__readingTest; const _defineComponent=value=>value;\n' + compileScript(parse(layout).descriptor, { id: 'reading-test' }).content.replace(/^import .* from ['"]vue['"];?$/gm, '')
 const code = (await transform(script, { loader: 'ts', format: 'esm' })).code
 async function fixture() {
@@ -41,7 +41,7 @@ test('unknown chapter rejected and pending selection cannot focus after close or
   assert.equal(f.focused(), before)
 })
 test('three readers compile, keep expanded prose, actual source values, and one adaptive directory', () => {
-  for (const file of ['../src/components/reports/ServerPortraitDetail.vue','../src/components/reports/ServerReportDetail.vue','../src/components/career/ResumeDiagnosticReport.vue','../src/components/career/ResumeImprovementPanel.vue']) {
+  for (const file of ['../src/domains/reports/components/ServerPortraitDetail.vue','../src/domains/reports/components/ServerReportDetail.vue','../src/domains/resume/components/ResumeDiagnosticReport.vue','../src/domains/resume/components/ResumeImprovementPanel.vue']) {
     const { descriptor } = parse(load(file))
     const result = compileTemplate({ source: descriptor.template.content, filename: file, id: file, compilerOptions: { bindingMetadata: compileScript(descriptor, { id: file }).bindings } })
     assert.deepEqual(result.errors, [])
@@ -49,13 +49,13 @@ test('three readers compile, keep expanded prose, actual source values, and one 
   assert.match(layout, /@container \(min-width: 760px\)/)
   assert.match(layout, /<select/)
   assert.doesNotMatch(layout, /localStorage|router|fetch\(/)
-  assert.match(load('../src/components/career/ResumeDiagnosticReport.vue'), /@click.prevent="showEvidence\(id\)"/)
-  assert.match(load('../src/components/reports/ServerPortraitDetail.vue'), /item.value === null/)
-  assert.match(load('../src/views/student/CareerNavigation.vue'), /display: flex;\s*flex-direction: column;\s*\/\* Desktop grid centering[\s\S]*?justify-content: flex-start;/)
+  assert.match(load('../src/domains/resume/components/ResumeDiagnosticReport.vue'), /@click.prevent="showEvidence\(id\)"/)
+  assert.match(load('../src/domains/reports/components/ServerPortraitDetail.vue'), /item.value === null/)
+  assert.match(load('../src/pages/explore/career-navigation/CareerNavigation.vue'), /display: flex;\s*flex-direction: column;\s*\/\* Desktop grid centering[\s\S]*?justify-content: flex-start;/)
 })
 
 test('legacy resume interpretations are marked without replacing prose or changing the reader', () => {
-  const source=load('../src/components/career/ResumeDiagnosticReport.vue')
+  const source=load('../src/domains/resume/components/ResumeDiagnosticReport.vue')
   assert.match(source,/report\.analysis_content_status === 'legacy'/)
   assert.match(source,/历史内容不会自动改写/)
   assert.match(source,/report\.analysis\.summary\.text/)
@@ -63,7 +63,7 @@ test('legacy resume interpretations are marked without replacing prose or changi
 })
 
 test('resume reading is not titled ability portrait just because a portrait exists',()=>{
-  const source=load('../src/views/student/CareerNavigation.vue')
+  const source=load('../src/pages/explore/career-navigation/CareerNavigation.vue')
   const expression=source.match(/class="rp-header-tag">{{ ([^]*?) }}<\/div>/)[1]
   const title=new Function('portraitFollowup','route','showBackendPortrait','showBackendWorkspace','rightRealView',`return ${expression}`)
   assert.equal(title(false,{query:{}},true,true,'report'),'简历解读')
@@ -71,7 +71,7 @@ test('resume reading is not titled ability portrait just because a portrait exis
 })
 
 test('a rejected narrative still exposes its independently bound question without fake completion',()=>{
-  const source=load('../src/components/career/ResumeDiagnosticReport.vue')
+  const source=load('../src/domains/resume/components/ResumeDiagnosticReport.vue')
   const expression=source.match(/const firstReadingQuestion = computed\(\(\) => ([^\n]+)\)/)[1]
   const question=new Function('props',`return ${expression}`)
   const props={report:{analysis:null,status:'partial',improvements:[{questions:['关于展示，你参与了哪些工作？']}]}}
@@ -85,7 +85,7 @@ test('a rejected narrative still exposes its independently bound question withou
 })
 
 test('opening the real resume report survives a late portrait restoration response', async () => {
-  const source=load('../src/views/student/CareerNavigation.vue')
+  const source=load('../src/pages/explore/career-navigation/CareerNavigation.vue')
   const refresh=source.match(/async function refreshWorkbenchState\([^]*?\n\}/)[0]
   const select=source.match(/function selectRealView\([^]*?\n\}/)[0]
   const handler=source.match(/@click="([^"]+)"[^>]*>\s*<Icon icon="lucide:file-text"[^]*?查看完整简历报告/)[1]

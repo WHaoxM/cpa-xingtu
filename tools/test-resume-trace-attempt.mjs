@@ -36,7 +36,7 @@ assert.equal(describeResumeEntityCheckpoint('proposed').detail.includes('候选'
 assert.equal(describeResumeEntityCheckpoint('not_required').limited, false)
 console.log('resume entity checkpoint honesty: 6 assertions passed')
 
-const page = readFileSync(new URL('../src/views/student/CareerNavigation.vue', import.meta.url), 'utf8')
+const page = readFileSync(new URL('../src/pages/explore/career-navigation/CareerNavigation.vue', import.meta.url), 'utf8')
 const stageSource=page.slice(page.indexOf('const realCurrentStage'),page.indexOf('const resumeMainStatus'))
 const stageCode=ts.transpileModule(stageSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
 function stage({upload=false,task='owned_task',error='',current=[]}={}){

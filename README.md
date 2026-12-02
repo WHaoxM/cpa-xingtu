@@ -174,39 +174,33 @@ npm run dev:backend
 上述岗位目录、心仪岗位和岗位管理中心在显式 Mock 模式下不会改用示例岗位或伪造写入结果，而会提示连接真实后端；其余未接入页面仍按既有演示模式使用 Mock 数据。要验收岗位来源到学生浏览/收藏回访及岗位对照报告的流程，请使用 `npm run dev:backend`，不能用 `npm run dev:mock` 或在线 Demo 代替。收藏版本绑定迁移为后端 Alembic `0013_saved_job_pub_binding`；本轮岗位对照未新增迁移。主仓 `backend/tests/manual/job_source_to_catalog_browser_probe.py --journey catalog|favorites|decision` 使用相同 `backend-dev` 模式，在隔离 schema 中运行真实登录和页面回访；命令前置条件、清理及最新证据统一由主仓用户旅程指南第二、六、七条维护。合成资料的页面回放不等于真实招聘来源或建议质量验收。
 
 ## 📁 项目结构
+页面按导航场景找，业务能力按主人找。菜单分组不等于业务域。
 
+```text
+src/app/{router,layouts}       路由、权限守卫和应用外壳
+src/pages/                    首页、探索、成长、成果、助手、账号和管理路由页
+src/domains/                  market、jobs、career-path、career-profile、learning、
+                              saved-items、reports、resume、home 的业务组件或数据能力
+src/shared/{visualization,brand}   不理解职业业务的可视化和品牌
+src/demo/                     跨域演示场景的初始化，不在正式模式播种
+public/fixtures/              按业务组织的静态演示响应，不是第二套路由
 ```
-src/
-├── api/                  # API 接口层（联调时接后端）
-├── assets/               # 静态资源
-│   ├── styles/           # CSS 样式 (base / theme / main)
-│   ├── images/           # 图片资源
-│   └── data/             # 大型数据文件（地理 JSON 等）
-├── components/
-│   ├── charts/           # D3.js 图表组件
-│   ├── book/             # 古籍风格 UI 组件
-│   ├── bookshelf/        # 书架 3D 场景与展开浮层
-│   ├── career/           # 职业模块子组件
-│   ├── UserInfoBar.vue
-│   └── TiptapEditor.vue
-├── composables/          # Vue Composition API 可复用逻辑
-├── constants/            # 图标常量集合
-├── layouts/              # 应用主框架
-├── mock/                 # 演示数据（开箱即用）
-├── plugins/              # GSAP 插件注册
-├── router/               # 路由守卫与路由定义
-├── stores/               # Pinia setup store
-├── types/                # 领域类型定义
-├── utils/                # 工具函数
-├── views/
-│   ├── student/          # 学生端页面
-│   ├── admin/            # 管理员端页面
-│   ├── course/           # 公共课程页
-│   ├── HomeCenter.vue    # 首页
-│   ├── LoginView.vue     # 登录页
-│   └── NotFoundView.vue  # 404
-└── main.ts
-```
+
+**依赖方向**：应用装配页面 → 页面组合业务域 → 域使用共享基础。页面不导入其他页面，域不导入路由页面；
+跨域优先组合数据接口，不读取对方的私有组件状态。例：人才画像由职途导航和独立画像入口复用，
+实现归职业档案域；D3 图表渲染可共享，但能力图谱的职业语义归学习域。既有助手会话实现仍在
+`components/agent` 和独立 `agent-workbench`，不是通用 UI。
+
+**模型与两种运行方式**：`JobCatalogItem` 表示岗位版本，`JobCatalogResponse` 表示可分页、可失败的目录；
+`SavedJob` 表示用户与指定岗位版本的收藏关系；`TargetRole` 是关注方向，不能当作收藏的具体岗位。
+正式与演示使用同一个岗位目录、详情和收藏卡片。岗位仓储选择 HTTP 或域内演示数据，
+收藏仓储选择 HTTP 或 fixture 加演示会话内的增删；HTTP 失败不回退到 Mock。
+两种部署应使用不同 origin 以隔离旧版浏览器持久化状态，不通过页面热切换身份。
+
+**迁移顺序**：先贯通岗位目录 → 详情 → 收藏 → 成果区（本轮）；再逐项对齐成长课程与自评、
+成果报告的两种模式，保留双方已有交互；最后整理助手在途改动和剩余的旧 api/store/mock。
+暂留的旧目录不代表全站页面已统一。改一个模块时同时迁移它的状态、模型、适配和演示场景，
+不要再建立一套以 Http 或 Demo 命名的工作台。
 
 ## 🚢 部署
 

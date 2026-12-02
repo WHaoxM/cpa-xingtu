@@ -5,7 +5,7 @@ import {parse,compileScript} from '@vue/compiler-sfc'
 import {transform} from 'esbuild'
 import {reactive,nextTick} from 'vue'
 
-const source=readFileSync(new URL('../src/components/career/ResumeImprovementPanel.vue',import.meta.url),'utf8')
+const source=readFileSync(new URL('../src/domains/resume/components/ResumeImprovementPanel.vue',import.meta.url),'utf8')
 const script=compileScript(parse(source).descriptor,{id:'improvement-contract'}).content
 const bindings=[]
 const stripped=script.replace(/^import\s+(.+?)\s+from\s+['"]([^'"]+)['"];?\s*$/gm,(line,spec,path)=>{

@@ -76,8 +76,8 @@ test('an older backend without a content-status flag cannot restore a v1 answer 
   assert.deepEqual(f.calls,[]);f.close()
 })
 test('original climbing SFC still compiles; no HTTP mock score or simulated plan branch',()=>{
-  const filename=new URL('../src/views/student/CareerReport.vue',import.meta.url).pathname
-  const text=readFileSync(new URL('../src/views/student/CareerReport.vue',import.meta.url),'utf8')
+  const filename=new URL('../src/pages/outcomes/reports/CareerReport.vue',import.meta.url).pathname
+  const text=readFileSync(new URL('../src/pages/outcomes/reports/CareerReport.vue',import.meta.url),'utf8')
   const sfc=parse(text)
   assert.deepEqual(sfc.errors,[])
   assert.deepEqual(compileTemplate({source:sfc.descriptor.template.content,filename,id:'climb'}).errors,[])
@@ -85,7 +85,7 @@ test('original climbing SFC still compiles; no HTTP mock score or simulated plan
   assert.match(text,/isRealPath\.value \? '' : `\$\{Math.round\(job.matchScore/)
 })
 test('the personal reading keeps every conclusion and its limit visible, with only original quotes disclosed',async()=>{
-  const text=readFileSync(new URL('../src/components/career/CareerStartingPoint.vue',import.meta.url),'utf8')
+  const text=readFileSync(new URL('../src/domains/reports/components/CareerStartingPoint.vue',import.meta.url),'utf8')
   const {descriptor}=parse(text)
   const bindings=compileScript(descriptor,{id:'starting-point-preservation'})
   const script=(await transform(bindings.content,{loader:'ts',format:'esm'})).code.replace(/from ["']vue["']/g,`from ${JSON.stringify(import.meta.resolve('vue'))}`)
@@ -107,7 +107,7 @@ test('the personal reading keeps every conclusion and its limit visible, with on
 })
 
 test('wall explains positions without repeating long conclusions, and source analysis stays on the page',()=>{
-  const text=readFileSync(new URL('../src/views/student/CareerReport.vue',import.meta.url),'utf8')
+  const text=readFileSync(new URL('../src/pages/outcomes/reports/CareerReport.vue',import.meta.url),'utf8')
   const wallNote=text.match(/<div v-if="isRealPath && hasClimbTarget && wallNoteOpen"[\s\S]*?<\/div>/)?.[0]
   assert.ok(wallNote)
   assert.doesNotMatch(wallNote,/positioning\?\.(starting_point|next_action)/)
@@ -121,7 +121,7 @@ test('wall explains positions without repeating long conclusions, and source ana
 })
 
 test('source experience presentation keeps actual role and descriptions without private fields',async()=>{
-  const text=readFileSync(new URL('../src/views/student/CareerReport.vue',import.meta.url),'utf8')
+  const text=readFileSync(new URL('../src/pages/outcomes/reports/CareerReport.vue',import.meta.url),'utf8')
   const fn=text.match(/function diagnosticFactParts[\s\S]*?(?=\nconst personalQuestion)/)?.[0]
   assert.ok(fn)
   const code=(await transform('export '+fn,{loader:'ts',format:'esm'})).code

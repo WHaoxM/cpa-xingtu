@@ -54,7 +54,7 @@ test('saved submission, queued analysis, failure and a readable new result are d
 })
 
 test('the real reader exposes self-report provenance without rendering private metadata', async () => {
-  const file=readFileSync(new URL('../src/components/reports/ServerPortraitDetail.vue',import.meta.url),'utf8')
+  const file=readFileSync(new URL('../src/domains/reports/components/ServerPortraitDetail.vue',import.meta.url),'utf8')
   const {descriptor}=parse(file)
   const script=(await transform(compileScript(descriptor,{id:'portrait-evidence'}).content,{loader:'ts',format:'esm'})).code
     .replace(/from "vue"/g,`from ${JSON.stringify(import.meta.resolve('vue'))}`)
@@ -78,7 +78,7 @@ test('the real reader exposes self-report provenance without rendering private m
 })
 
 test('self-report feedback belongs to the form and report handoff keeps its context',()=>{
-  const source=readFileSync(new URL('../src/views/student/CareerNavigation.vue',import.meta.url),'utf8')
+  const source=readFileSync(new URL('../src/pages/explore/career-navigation/CareerNavigation.vue',import.meta.url),'utf8')
   const {descriptor}=parse(source)
   const template=descriptor.template.content
   const form=template.match(/<section v-if="canSupplementBehavior"[\s\S]*?<\/section>/)?.[0]
@@ -90,7 +90,7 @@ test('self-report feedback belongs to the form and report handoff keeps its cont
 })
 
 test('verified navigation keeps all applicable forms visible in distinct reading groups',()=>{
-  const source=readFileSync(new URL('../src/views/student/CareerNavigation.vue',import.meta.url),'utf8')
+  const source=readFileSync(new URL('../src/pages/explore/career-navigation/CareerNavigation.vue',import.meta.url),'utf8')
   const verified=source.slice(source.indexOf('<div v-else-if="parsePhase === \'verified\'"'),source.indexOf('<!-- DONE 态 -->'))
   for(const label of ['当前成果与下一步','补充与核对资料','职业方向参考'])assert.ok(verified.includes(label))
   assert.doesNotMatch(verified,/<details|v-show=|aria-expanded|实体候选|归一化|演示岗位|skillExploration\.revision/)
