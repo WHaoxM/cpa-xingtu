@@ -1,0 +1,67 @@
+[
+  {
+    "course_id": "mooc-BIT-1001870002",
+    "title": "Python数据分析与展示",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/485C64A7504CECA2F8FF346AC6DE1D71.jpg?imageView&thumbnail=426y240&quality=100",
+    "description": "北京理工大学：有 Python 基础后，练习用数组处理数据、用 DataFrame 做分析，并绘制散点图。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/BIT-1001870002",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-BIT-268001",
+    "title": "Python语言程序设计",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/5B8826377EE623C7B6328E8F8B8D2871.png?imageView&thumbnail=510y288&quality=100",
+    "description": "北京理工大学：面向零基础学习者，用 Python 练习数据类型、控制结构、文本及文件处理。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/BIT-268001",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-RUC-488001",
+    "title": "数据库系统概论（基础篇）",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://nos.netease.com/edu-image/344e01f15bbc4570863e6d95933931fe.jpg",
+    "description": "中国人民大学：从关系数据库基础入手，学习 SQL 查询与操作、数据库安全性及完整性。",
+    "instructor": "王珊、杜小勇、陈红",
+    "source_url": "https://www.icourse163.org/course/RUC-488001",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-RUC-1001965017",
+    "title": "数据库系统概论（新技术篇）",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/40bfb8ccadc1438ca2f918f74d13abc2.jpg",
+    "description": "中国人民大学：面向已有数据库基础的学习者，介绍内存数据库、图数据库、Text-to-SQL 等技术。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/RUC-1001965017",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
+    "course_id": "mooc-0809ZJU107-1206456840",
+    "title": "Python程序设计",
+    "category": "中文大学课程",
+    "category_label": "中文大学课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/BAE21923940785F4CF58789C832DD143.jpg?imageView&thumbnail=510y288&quality=100",
+    "description": "浙江大学：零基础学习者可从容器、控制语句练到函数与文件，并使用配套在线评测练习。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/0809ZJU107-1206456840",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  }
+]

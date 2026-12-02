@@ -188,7 +188,7 @@ onBeforeUnmount(() => { alive = false; ++listEpoch; ++detailEpoch; ++recordEpoch
         <div v-if="!courses.length" class="course-empty">{{ keyword.trim() || category ? '暂无符合条件的课程。可以调整标题或分类后再试。' : '课程目录暂未提供课程，请稍后再来。' }}</div>
         <div class="course-grid lc-grid">
           <article v-for="item in courses" :key="item.course_id" class="course-card lc-card card-base">
-            <div class="lc-card__img-wrap"><img v-if="cover(item)" class="lc-card__img" :src="cover(item)" alt="" loading="lazy" @error="failedCovers.add(item.course_id)" /><div v-else class="lc-card__placeholder"><Icon icon="lucide:book-open" :width="34" aria-hidden="true" /><span>课程资料</span></div></div>
+            <div class="lc-card__img-wrap"><img v-if="cover(item)" class="lc-card__img" referrerpolicy="no-referrer" :src="cover(item)" alt="" loading="lazy" @error="failedCovers.add(item.course_id)" /><div v-else class="lc-card__placeholder"><Icon icon="lucide:book-open" :width="34" aria-hidden="true" /><span>课程资料</span></div></div>
             <div class="lc-card__body">
             <span class="course-category lc-card__cat">{{ item.category_label || '分类待整理' }}</span>
             <h2>{{ catalogText(item.title, '课程名称待整理') }}</h2><p>{{ catalogText(item.description) || '课程说明未提供' }}</p>
