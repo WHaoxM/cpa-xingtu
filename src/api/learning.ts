@@ -57,6 +57,9 @@ export interface LearningChapter {
   video_url?: string | null
 }
 export interface LearningCourse {
+  source_url?: string | null
+  cover_credit?: string | null
+  cover_license?: string | null
   course_id: string
   title: string
   category?: string | null

@@ -1,4 +1,5 @@
 import * as api from '@/api/learning'
+import ocwCatalog from './ocw-catalog.json'
 import { getApiMode } from '@/api/config'
 import { mockGet } from '@/api/adapters/mockAdapter'
 import type { ChapterRecord, LearningCourse, LearningChapter } from '@/api/learning'
@@ -7,7 +8,7 @@ export async function readCourseCatalog(q: Parameters<typeof api.readCourseCatal
   if (getApiMode() === 'http') return api.readCourseCatalog(q)
   const env = await mockGet<{ courses: LearningCourse[] }>('learning/courses.list.json')
   if (!env.success || !env.data) throw Error('演示课程目录读取失败')
-  const all = env.data.courses, counts = new Map<string,number>()
+  const all = [...ocwCatalog, ...env.data.courses], counts = new Map<string,number>()
   for (const c of all) counts.set(c.category || '未分类', (counts.get(c.category || '未分类') || 0) + 1)
   const hits = all.filter(c => (!q.category || c.category === q.category) && c.title.toLowerCase().includes((q.keyword || '').toLowerCase()))
   const courses = hits.slice(q.offset, q.offset+q.limit)
@@ -17,6 +18,8 @@ export async function readCourseCatalog(q: Parameters<typeof api.readCourseCatal
 }
 export async function readLearningCourse(id:string) {
   if (getApiMode() === 'http') return api.readLearningCourse(id)
+  const external = ocwCatalog.find(item => item.course_id === id)
+  if (external) return {success:true,data:{...external,chapters:[] as LearningChapter[]}}
   const env = await mockGet<LearningCourse & {chapters?: (LearningChapter & {chapter_id?: string})[] }>(`learning/courses.${encodeURIComponent(id)}.json`)
   if (!env.success || !env.data) throw Error('演示课程读取失败')
   const course = env.data

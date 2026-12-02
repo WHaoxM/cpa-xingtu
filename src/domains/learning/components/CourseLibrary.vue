@@ -210,7 +210,9 @@ onBeforeUnmount(() => { alive = false; ++listEpoch; ++detailEpoch; ++recordEpoch
         <header class="course-detail"><span class="course-category">{{ course.category_label || '分类待整理' }}</span><h2>{{ catalogText(course.title, '课程名称待整理') }}</h2><p>{{ catalogText(course.description) || '课程说明未提供' }}</p><p>讲师：{{ catalogText(course.instructor) || '未提供' }}</p></header>
         <div v-if="course.chapters?.length" class="course-progress" aria-live="polite"><strong v-if="recordsReady">已标记 {{ markedCount }}/{{ course.chapters.length }} 章</strong><strong v-else>本人学习状态暂不可用</strong><p>这是你的学习记录，不是平台对学习时长或能力的认证。没有链接也可记录你在其他地方的学习。</p><p v-if="progressError" role="alert">记录读取失败：{{ progressError }}</p><button :disabled="!!saving" @click="loadRecords">重新读取本人记录</button></div>
         <p v-if="saveMessage" class="course-save-message" role="status">{{ saveMessage }}</p>
-        <p v-if="!course.chapters?.length">章节尚未提供。</p>
+        <a v-if="material(course.source_url)" :href="material(course.source_url)" target="_blank" rel="noopener noreferrer">打开官方课程与学习材料 ↗</a>
+        <p v-if="course.cover_credit"><small>封面说明：{{ course.cover_credit }} <a v-if="material(course.cover_license)" :href="material(course.cover_license)" target="_blank" rel="noopener noreferrer">许可</a></small></p>
+        <p v-if="!course.chapters?.length && !course.source_url">章节尚未提供。</p>
         <article v-for="(chapter, index) in course.chapters" :id="`learning-chapter-${chapter.id}`" :key="chapter.id" tabindex="-1" class="course-chapter" :class="{'course-chapter--marked': recordsReady && marked(chapter)}">
           <div class="chapter-heading"><h3>{{ index + 1 }}. {{ chapter.title }}</h3><span v-if="recordsReady && marked(chapter)" class="chapter-state">本人已标记已学</span><span v-else-if="recordsReady && record(chapter) && Number(record(chapter)?.progress) > 0">已有 {{ record(chapter)?.progress }}% 记录，尚未标记已学</span><span v-else-if="recordsReady">尚未标记</span><span v-else>记录未知</span></div>
           <p>{{ chapter.content_summary || '章节简介未提供' }}</p>
