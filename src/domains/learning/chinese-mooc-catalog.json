@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-NJCIT-1471759167",
+    "title": "智能生产线数字化设计与仿真",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/9af42d7f4fd04ef2a2ab1420f2c1bb06.png",
+    "description": "南京信息职业技术学院：用 NX MCD 虚拟搭建机械系统，导入零件、添加约束并设置驱动，再运行运动仿真和调试。课程使用 Siemens NX 1953；未核实软件授权，开放课程暂不提供证书。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/NJCIT-1471759167",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-JSCVC-1452332163",
     "title": "仓储配送技术与实务",
     "category": "中文大学课程",
