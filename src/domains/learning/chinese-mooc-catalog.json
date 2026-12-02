@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-CQVIE-1472041161",
+    "title": "定制旅行产品设计实务",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://mooc-image.nosdn.127.net/96296658b9ee45ec899b7409436b52ed.png",
+    "description": "重庆工程职业技术大学：根据客户需求，为定制旅行匹配景点、交通、住宿和餐饮，编写行程文案并为方案定价；课程采用企业任务与真实项目演练。未验证分期课程的作业提交权限。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/CQVIE-1472041161",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-SZJM-1462109164",
     "title": "网店运营与推广",
     "category": "中文大学课程",
