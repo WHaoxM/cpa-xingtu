@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-SZPT-1466007161",
+    "title": "版面设计",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/8d3041b83e4a480bb49bdacb76542e00.png",
+    "description": "深圳职业技术大学：按设计任务制作个人名片和广告折页，或选做移动端节庆、演唱会海报；利用仿真资源预览版面效果。未验证学校平台作业提交权限。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/SZPT-1466007161",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-WZZY-1207364801",
     "title": "人力资源管理",
     "category": "中文大学课程",
