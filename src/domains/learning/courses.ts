@@ -1,11 +1,12 @@
 import * as api from '@/api/learning'
 import ocwCatalog from './ocw-catalog.json'
 import chineseCatalog from './chinese-mooc-catalog.json'
+import { bilibiliCourses } from './bilibili'
 import { getApiMode } from '@/api/config'
 import { mockGet } from '@/api/adapters/mockAdapter'
 import type { ChapterRecord, LearningCourse, LearningChapter } from '@/api/learning'
 
-const publicCatalog = [...chineseCatalog, ...ocwCatalog]
+const publicCatalog = [...chineseCatalog, ...ocwCatalog, ...bilibiliCourses]
 
 export async function readCourseCatalog(q: Parameters<typeof api.readCourseCatalog>[0]) {
   if (getApiMode() === 'http') return api.readCourseCatalog(q)

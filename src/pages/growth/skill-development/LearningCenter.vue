@@ -19,6 +19,9 @@ import { setActionPlanStepCompleted, saveActionPlanStepEvidence } from '@/api/ag
 import { uploadAgentFile } from '@/api/agentMedia'
 import { getApiMode } from '@/api/config'
 import CourseLibrary from '@/domains/learning/components/CourseLibrary.vue'
+import { linkedVideo } from '@/domains/learning/bilibili'
+
+const failedVideoCovers = ref(new Set<string>())
 
 const httpCourses = getApiMode() === 'http'
 
@@ -369,9 +372,10 @@ function toggleFavorite(courseId: string, e: Event) {
 }
 
 function viewCourse(course: Course) {
-  if (course.externalUrl) {
+  const video = linkedVideo(course.externalUrl)
+  if (video) {
     ElMessageBox.confirm(
-      `即将前往外部平台学习「${course.title}」`,
+      `即将前往 B 站观看「${video.title}」`,
       '前往学习',
       {
         confirmButtonText: '前往',
@@ -392,10 +396,10 @@ function viewCourse(course: Course) {
           progress: 0,
         } as Omit<LearningRecord, 'id'>)
       }
-      window.open(course.externalUrl, '_blank', 'noopener,noreferrer')
+      window.open(video.url, '_blank', 'noopener,noreferrer')
     }).catch(() => { /* 用户取消 */ })
   } else {
-    ElMessage({ message: '该课程暂无外部学习链接', type: 'warning', duration: 2000 })
+    ElMessage({ message: '该主题暂无已核实的外部学习视频', type: 'warning', duration: 2000 })
   }
 }
 
@@ -694,14 +698,15 @@ const chordResult = computed(() => {
           @click="viewCourse(course)"
         >
           <div class="lc-card__img-wrap">
-            <img :src="course.cover" :alt="course.title" class="lc-card__img" loading="lazy" />
+            <img v-if="linkedVideo(course.externalUrl) && !failedVideoCovers.has(course.id)" :src="linkedVideo(course.externalUrl)?.cover" :alt="linkedVideo(course.externalUrl)?.title" class="lc-card__img" referrerpolicy="no-referrer" loading="lazy" @error="failedVideoCovers.add(course.id)" />
+            <div v-else class="lc-card__cover-note">{{ linkedVideo(course.externalUrl) ? '视频封面未能加载' : '暂无已核实的视频封面' }}</div>
             <div class="lc-card__overlay">
               <span class="lc-card__start-btn">
-                <template v-if="course.externalUrl">
+                <template v-if="linkedVideo(course.externalUrl)">
                   <Icon icon="lucide:external-link" :width="12" style="margin-right:3px"/>前往 B 站学习
                 </template>
                 <template v-else>
-                  开始学习
+                  暂无已核实视频
                 </template>
               </span>
             </div>
@@ -721,6 +726,7 @@ const chordResult = computed(() => {
             </div>
             <h3 class="lc-card__title">{{ course.title }}</h3>
             <p class="lc-card__desc">{{ course.description }}</p>
+            <p v-if="linkedVideo(course.externalUrl)" class="lc-card__desc">参考视频：{{ linkedVideo(course.externalUrl)?.title }}</p>
             <div class="lc-card__meta">
               <span class="lc-card__meta-item">
                 <Icon icon="lucide:clock" :width="11" />
@@ -1091,6 +1097,8 @@ const chordResult = computed(() => {
   display: block;
   transition: transform 0.3s;
 }
+
+.lc-card__cover-note { display: grid; height: 100%; place-items: center; background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
 
 .lc-card:hover .lc-card__img {
   transform: scale(1.04);

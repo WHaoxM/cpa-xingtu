@@ -11,6 +11,7 @@ import {
 } from '@/mock/data'
 import { careerCourses, careerCategories } from '@/mock/careerCourses'
 import { getProgress, listCourses } from '@/api/learning'
+import { isMockMode } from '@/api/config'
 
 export const useCourseStore = defineStore(
   'course',
@@ -156,6 +157,9 @@ export const useCourseStore = defineStore(
       }
       const existing = courses.value.find(c => c.id === id)
       if (existing) {
+        // The fixture library and example topics reuse IDs for different lessons.
+        // Keep a topic's own title and linked video together in the demo.
+        if (isMockMode() && existing.externalUrl) return existing
         return {
           ...existing,
           title: String(row.title ?? existing.title),
