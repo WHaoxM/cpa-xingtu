@@ -1,5 +1,18 @@
 [
   {
+    "course_id": "mooc-JSCVC-1452332163",
+    "title": "仓储配送技术与实务",
+    "category": "中文大学课程",
+    "category_label": "中文职教课程",
+    "thumbnail_url": "https://edu-image.nosdn.127.net/145018C386678B0E96718609D79D8ED9.JPG?imageView&thumbnail=510y288&quality=100",
+    "description": "江苏城市职业学院：围绕仓储与配送岗位开展项目化学习，练习规划储位、分拣区域和配送线路。原页未确认线上实训系统可用，完成本开放课不颁证。",
+    "instructor": "",
+    "source_url": "https://www.icourse163.org/course/JSCVC-1452332163",
+    "cover_credit": "来源：中国大学MOOC课程详情页；图片作者未核实",
+    "cover_license": null,
+    "chapter_count": 0
+  },
+  {
     "course_id": "mooc-GZPYP-1449636161",
     "title": "商业银行综合柜台业务",
     "category": "中文大学课程",
