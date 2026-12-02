@@ -1,19 +1,23 @@
 <!-- D3 技能亲和力弦图 — 渐变 Ribbon + 横向标签 + 外弧刻度 + 高级 Hover -->
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch, nextTick } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch, nextTick, useId } from 'vue'
 import * as d3 from 'd3'
 
 const props = defineProps<{
   nodes: string[]
   matrix: number[][]
   pairCourses?: Map<string, string[]>
+  evidence?: 'courses' | 'jobs'
 }>()
 
 const containerRef = ref<HTMLDivElement | null>(null)
 const svgRef = ref<SVGSVGElement | null>(null)
 let resizeObs: ResizeObserver | null = null
 let tooltipEl: HTMLDivElement | null = null
-let uid = 0
+const id = useId()
+function safeText(s: string | undefined) {
+  return (s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
 
 const PALETTE = [
   '#C75C2A', '#2E7D5A', '#2E618F', '#9B59B6', '#B8860B',
@@ -41,11 +45,10 @@ function draw() {
 
   const svg = d3.select(el)
   svg.selectAll('*').remove()
-  const id = ++uid
   svg.attr('viewBox', `0 0 ${width} ${height}`)
     .attr('preserveAspectRatio', 'xMidYMid meet')
 
-  if (nodes.length < 3) {
+  if (nodes.length < (props.evidence === 'courses' ? 2 : 3)) {
     svg.append('text')
       .attr('x', width / 2).attr('y', height / 2)
       .attr('text-anchor', 'middle')
@@ -202,13 +205,13 @@ function draw() {
       const html = [
         `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">`,
         `<span style="width:8px;height:8px;border-radius:50%;background:${colorS};display:inline-block"></span>`,
-        `<strong>${nodes[si]}</strong>`,
+        `<strong>${safeText(nodes[si])}</strong>`,
         `<span style="color:#aaa">↔</span>`,
         `<span style="width:8px;height:8px;border-radius:50%;background:${colorT};display:inline-block"></span>`,
-        `<strong>${nodes[ti]}</strong>`,
+        `<strong>${safeText(nodes[ti])}</strong>`,
         `</div>`,
-        `<div style="color:#666;margin-bottom:3px">共 <b style="color:#333">${val}</b> 个岗位同时需要</div>`,
-        portraits.length ? `<div style="color:#999;font-size:10px;border-top:1px solid #eee;padding-top:3px;margin-top:2px">${portraits.slice(0, 4).join('、')}${portraits.length > 4 ? '…' : ''}</div>` : '',
+        `<div style="color:#666;margin-bottom:3px">共 <b style="color:#333">${val}</b> ${props.evidence === 'courses' ? '门课程同时涉及' : '个岗位同时需要'}</div>`,
+        portraits.length ? `<div style="color:#999;font-size:10px;border-top:1px solid #eee;padding-top:3px;margin-top:2px">${portraits.slice(0, 4).map(safeText).join('、')}${portraits.length > 4 ? '…' : ''}</div>` : '',
       ].join('')
       showTooltip(evt, html)
 
@@ -344,10 +347,12 @@ function draw() {
     const html = [
       `<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">`,
       `<span style="width:10px;height:10px;border-radius:50%;background:${color(nodes[idx] ?? '')};display:inline-block"></span>`,
-      `<strong style="font-size:12px">${nodes[idx]}</strong>`,
+      `<strong style="font-size:12px">${safeText(nodes[idx])}</strong>`,
       `</div>`,
-      `<div style="color:#666">被 <b style="color:#333">${total}</b> 个岗位需要</div>`,
-      linked.length ? `<div style="color:#999;font-size:10px;margin-top:3px">关联: ${linked.join('、')}</div>` : '',
+      props.evidence === 'courses'
+        ? `<div style="color:#666">与 ${linked.length} 项技能在课程中共现，累计 ${total} 次配对</div>`
+        : `<div style="color:#666">被 <b style="color:#333">${total}</b> 个岗位需要</div>`,
+      linked.length ? `<div style="color:#999;font-size:10px;margin-top:3px">关联: ${linked.map(safeText).join('、')}</div>` : '',
     ].join('')
     showTooltip(evt, html)
 

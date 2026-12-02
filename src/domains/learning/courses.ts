@@ -6,15 +6,22 @@ import { getApiMode } from '@/api/config'
 import { mockGet } from '@/api/adapters/mockAdapter'
 import type { ChapterRecord, LearningCourse, LearningChapter } from '@/api/learning'
 
-const publicCatalog = [...chineseCatalog, ...ocwCatalog, ...bilibiliCourses]
+export const publicCatalog = [
+  ...bilibiliCourses.map(c => ({...c, source_group: 'B站教学视频'})),
+  ...chineseCatalog.map(c => ({...c, source_group: '中文大学课程'})),
+  ...ocwCatalog.map(c => ({...c, source_group: 'MIT 公开课'})),
+]
 
-export async function readCourseCatalog(q: Parameters<typeof api.readCourseCatalog>[0]) {
-  if (getApiMode() === 'http') return api.readCourseCatalog(q)
+export async function readCourseCatalog(q: Parameters<typeof api.readCourseCatalog>[0] & {topic?:string; sourceGroup?:string}) {
+  if (getApiMode() === 'http') {
+    const {topic: _topic, sourceGroup: _source, ...remote} = q
+    return api.readCourseCatalog(remote)
+  }
   const env = await mockGet<{ courses: LearningCourse[] }>('learning/courses.list.json')
   if (!env.success || !env.data) throw Error('演示课程目录读取失败')
-  const all = [...publicCatalog, ...env.data.courses], counts = new Map<string,number>()
+  const all = q.sourceGroup ? publicCatalog.filter(c => c.source_group === q.sourceGroup) : [...publicCatalog, ...env.data.courses], counts = new Map<string,number>()
   for (const c of all) counts.set(c.category || '未分类', (counts.get(c.category || '未分类') || 0) + 1)
-  const hits = all.filter(c => (!q.category || c.category === q.category) && c.title.toLowerCase().includes((q.keyword || '').toLowerCase()))
+  const hits = all.filter(c => (!q.category || c.category === q.category) && (!q.topic || ('topic' in c && c.topic === q.topic)) && c.title.toLowerCase().includes((q.keyword || '').toLowerCase()))
   const courses = hits.slice(q.offset, q.offset+q.limit)
   return {success:true, data:{courses, count:courses.length, total:hits.length, categories:[...counts.keys()],
     category_options:[...counts].map(([value,course_count])=>({value,label:value,course_count})),

@@ -1,6 +1,7 @@
 [
   {
     "bvid": "BV11A411L7CK",
+    "category": "数据工程", "topic": "分布式计算", "skill_tags": ["Spark"],
     "title": "尚硅谷大数据Spark教程从入门到精通",
     "url": "https://www.bilibili.com/video/BV11A411L7CK/",
     "cover": "https://i1.hdslb.com/bfs/archive/0cd2845e1bdcb53868c6bdbd4e6601300f109e9f.jpg",
@@ -8,6 +9,7 @@
   },
   {
     "bvid": "BV14J4114768",
+    "category": "前端开发", "topic": "网页基础", "skill_tags": ["HTML5","CSS3","移动端开发"],
     "title": "黑马程序员pink老师前端入门教程，零基础必看的h5(html5)+css3+移动端前端视频教程",
     "url": "https://www.bilibili.com/video/BV14J4114768/",
     "cover": "https://i1.hdslb.com/bfs/archive/bb26b6d653c5d3266039d0f37d01025a729adbd1.jpg",
@@ -15,6 +17,7 @@
   },
   {
     "bvid": "BV14Z421z78C",
+    "category": "后端开发", "topic": "Python Web", "skill_tags": ["Django","Python"],
     "title": "2024版 Django5 Python web开发 视频教程(无废话版) 玩命更新中~",
     "url": "https://www.bilibili.com/video/BV14Z421z78C/",
     "cover": "https://i0.hdslb.com/bfs/archive/050c6834f79e9e7fa4c76e023c11fb92fee36898.jpg",
@@ -22,6 +25,7 @@
   },
   {
     "bvid": "BV16z4y1378W",
+    "category": "工程化与运维", "topic": "持续集成", "skill_tags": ["CI/CD","Git","Jenkins","Harbor","Docker"],
     "title": "CICD流水线实战--Git+Jenkins+Harbor+Docker实现自动化",
     "url": "https://www.bilibili.com/video/BV16z4y1378W/",
     "cover": "https://i2.hdslb.com/bfs/archive/9bb5d49561bf2a8e31a6db3f1611078b19264daa.png",
@@ -29,6 +33,7 @@
   },
   {
     "bvid": "BV18E411x7eT",
+    "category": "后端开发", "topic": "Java 微服务", "skill_tags": ["SpringCloud","微服务"],
     "title": "尚硅谷SpringCloud框架开发教程(SpringCloudAlibaba微服务分布式架构丨springcloud)",
     "url": "https://www.bilibili.com/video/BV18E411x7eT/",
     "cover": "https://i1.hdslb.com/bfs/archive/2aa8954848eb5d0c3ff1da451e981b2408ecceb3.jpg",
@@ -36,6 +41,7 @@
   },
   {
     "bvid": "BV19K4y1L7MT",
+    "category": "后端开发", "topic": "Java Web", "skill_tags": ["SpringBoot"],
     "title": "【尚硅谷】SpringBoot2零基础入门教程（spring boot2干货满满）",
     "url": "https://www.bilibili.com/video/BV19K4y1L7MT/",
     "cover": "https://i0.hdslb.com/bfs/archive/6351a5505fd8fc2802668e5cc561c21056b1c38a.jpg",
@@ -43,6 +49,7 @@
   },
   {
     "bvid": "BV1BYe4z5E9z",
+    "category": "人工智能", "topic": "机器学习", "skill_tags": ["KNN","线性回归","逻辑回归","决策树","集成学习"],
     "title": "机器学习教程、机器学习入门到实战（KNN算法、线性回归、逻辑回归、决策树、贝叶斯、感知机、集成学习、无监督学习）",
     "url": "https://www.bilibili.com/video/BV1BYe4z5E9z/",
     "cover": "https://i2.hdslb.com/bfs/archive/cbee153f58cf1c085558e80da6ec32dcedd87990.jpg",
@@ -50,6 +57,7 @@
   },
   {
     "bvid": "BV1Bp4y1C7Rx",
+    "category": "前端开发", "topic": "数据可视化", "skill_tags": ["ECharts","大屏可视化"],
     "title": "ECharts数据可视化-大屏数据可视化-echarts",
     "url": "https://www.bilibili.com/video/BV1Bp4y1C7Rx/",
     "cover": "https://i1.hdslb.com/bfs/archive/a2aaf87133353c12d1b21e7e008300c2b30ba814.jpg",
@@ -57,6 +65,7 @@
   },
   {
     "bvid": "BV1D9GLzyEL6",
+    "category": "数据分析", "topic": "Python 数据分析", "skill_tags": ["Python","NumPy","pandas","Matplotlib"],
     "title": "Python数据分析教程，零基础学会numpy+pandas+matplotlib数据分析，数据可视化",
     "url": "https://www.bilibili.com/video/BV1D9GLzyEL6/",
     "cover": "https://i1.hdslb.com/bfs/archive/bd2d8994d68fecf1ae34472aea69e78314770465.jpg",
@@ -64,6 +73,7 @@
   },
   {
     "bvid": "BV1Da4y1N7kM",
+    "category": "前端开发", "topic": "数据可视化", "skill_tags": ["ECharts","数据可视化"],
     "title": "Echarts前端数据可视化万能五部曲，从入门到精通（含一套完整的项目讲解）",
     "url": "https://www.bilibili.com/video/BV1Da4y1N7kM/",
     "cover": "https://i0.hdslb.com/bfs/archive/94ba98770e29d9034acb3cbcfc1f6679ae5e0a59.png",
@@ -71,6 +81,7 @@
   },
   {
     "bvid": "BV1EZ4y1G7iL",
+    "category": "数据工程", "topic": "数仓分析", "skill_tags": ["Hive"],
     "title": "尚硅谷大数据Hive教程（基于hive3.x丨hive3.1.2）",
     "url": "https://www.bilibili.com/video/BV1EZ4y1G7iL/",
     "cover": "https://i2.hdslb.com/bfs/archive/6f2bd8afaca27fb23686a19f65a4fb8de84d7e23.png",
@@ -78,6 +89,7 @@
   },
   {
     "bvid": "BV1Fzszz4Ek7",
+    "category": "人工智能", "topic": "机器学习", "skill_tags": ["KNN","线性回归","逻辑回归","决策树","KMeans","集成学习"],
     "title": "黑马程序员AI大模型必备《机器学习》全套视频教程，从算法到实战项目，覆盖KNN算法、线性回归、逻辑回归、决策树、集成学习、KMeans算法、数据挖掘等",
     "url": "https://www.bilibili.com/video/BV1Fzszz4Ek7/",
     "cover": "https://i0.hdslb.com/bfs/archive/c68ea689a9b0d3a3a0fc0fd75b61c2527b9c8273.jpg",
@@ -85,6 +97,7 @@
   },
   {
     "bvid": "BV1Gg411X7FY",
+    "category": "前端开发", "topic": "三维可视化", "skill_tags": ["Three.js"],
     "title": "three.js全网最全最新入门课程（2024年6月更新）【搞定前端前沿技术】",
     "url": "https://www.bilibili.com/video/BV1Gg411X7FY/",
     "cover": "https://i2.hdslb.com/bfs/archive/e91ceb7788660722e847e4191425e1d9c3fdea5a.png",
@@ -92,6 +105,7 @@
   },
   {
     "bvid": "BV1Gw411N73T",
+    "category": "测试开发", "topic": "自动化测试", "skill_tags": ["Playwright","Python"],
     "title": "Playwright web自动化 - Python版",
     "url": "https://www.bilibili.com/video/BV1Gw411N73T/",
     "cover": "https://i2.hdslb.com/bfs/archive/1a18d38432fd2af2c26b11ca98a483780555cacd.png",
@@ -99,6 +113,7 @@
   },
   {
     "bvid": "BV1HM411377j",
+    "category": "工程化与运维", "topic": "版本控制", "skill_tags": ["Git"],
     "title": "【GeekHour】一小时Git教程",
     "url": "https://www.bilibili.com/video/BV1HM411377j/",
     "cover": "https://i0.hdslb.com/bfs/archive/be265386c6db1da0e1233e9743e02b252ea07b53.jpg",
@@ -106,6 +121,7 @@
   },
   {
     "bvid": "BV1Jj411D7oG",
+    "category": "数据库与检索", "topic": "缓存", "skill_tags": ["Redis"],
     "title": "【GeekHour】一小时Redis教程",
     "url": "https://www.bilibili.com/video/BV1Jj411D7oG/",
     "cover": "https://i2.hdslb.com/bfs/archive/935e45c04aeb9c493f79c6326658fc18b7efa746.jpg",
@@ -113,6 +129,7 @@
   },
   {
     "bvid": "BV1ME411Y71o",
+    "category": "后端开发", "topic": "Go 开发", "skill_tags": ["Go"],
     "title": "【尚硅谷】Golang入门到实战教程丨一套精通GO语言",
     "url": "https://www.bilibili.com/video/BV1ME411Y71o/",
     "cover": "https://i0.hdslb.com/bfs/archive/7f817875a7b68f2cdc814900708a6a1975ac548b.png",
@@ -120,6 +137,7 @@
   },
   {
     "bvid": "BV1MRJmzSEaa",
+    "category": "人工智能", "topic": "深度学习", "skill_tags": ["PyTorch","神经网络","RNN","CNN","GRU"],
     "title": "深度学习教程，深度学习项目实战，零基础学习PyTorch神经网络|RNN|CNN|GRU",
     "url": "https://www.bilibili.com/video/BV1MRJmzSEaa/",
     "cover": "https://i2.hdslb.com/bfs/archive/a2688ef748d5b32e68ce2e510ebe7b73d63f2293.jpg",
@@ -127,6 +145,7 @@
   },
   {
     "bvid": "BV1PY411e7J6",
+    "category": "后端开发", "topic": "Java 基础", "skill_tags": ["Java"],
     "title": "Java视频教程，java入门神器（附300道Java面试题剖析）",
     "url": "https://www.bilibili.com/video/BV1PY411e7J6/",
     "cover": "https://i1.hdslb.com/bfs/archive/337f001b685cb19669b659eccf191b8af278a784.jpg",
@@ -134,6 +153,7 @@
   },
   {
     "bvid": "BV1Tp4y1y7vv",
+    "category": "前端开发", "topic": "数据可视化", "skill_tags": ["ECharts","大屏可视化"],
     "title": "ECharts数据可视化-大屏数据可视化-echarts-数据可视化",
     "url": "https://www.bilibili.com/video/BV1Tp4y1y7vv/",
     "cover": "https://i1.hdslb.com/bfs/archive/60c232759b7ac12f312955f30f3c6a1d55757a1d.jpg",
@@ -141,6 +161,7 @@
   },
   {
     "bvid": "BV1Xy4y1v7S2",
+    "category": "前端开发", "topic": "类型系统", "skill_tags": ["TypeScript"],
     "title": "尚硅谷TypeScript教程",
     "url": "https://www.bilibili.com/video/BV1Xy4y1v7S2/",
     "cover": "https://i1.hdslb.com/bfs/archive/a2df7e38355ae4fe9fab1d314b2105e554e3c18f.jpg",
@@ -148,6 +169,7 @@
   },
   {
     "bvid": "BV1Y7411d7Ys",
+    "category": "人工智能", "topic": "深度学习", "skill_tags": ["PyTorch","深度学习"],
     "title": "《PyTorch深度学习实践》完结合集",
     "url": "https://www.bilibili.com/video/BV1Y7411d7Ys/",
     "cover": "https://i2.hdslb.com/bfs/archive/7c3d11d26c45a5c0fedbe90abb16f19405b67480.png",
@@ -155,6 +177,7 @@
   },
   {
     "bvid": "BV1Y84y1L7Nn",
+    "category": "前端开发", "topic": "网页基础", "skill_tags": ["JavaScript","ES6"],
     "title": "黑马程序员前端JavaScript入门到精通全套视频教程，javascript核心进阶ES6语法、API、js高级等基础知识和实战教程",
     "url": "https://www.bilibili.com/video/BV1Y84y1L7Nn/",
     "cover": "https://i2.hdslb.com/bfs/archive/7cbcf700e3950f40dab97b5e57c8581733fdad22.jpg",
@@ -162,6 +185,7 @@
   },
   {
     "bvid": "BV1ZppNzHEY4",
+    "category": "人工智能", "topic": "大模型应用", "skill_tags": ["LangChain"],
     "title": "尚硅谷LangChain教程，langchain实战快速入门",
     "url": "https://www.bilibili.com/video/BV1ZppNzHEY4/",
     "cover": "https://i1.hdslb.com/bfs/archive/a70408add8aee9a68ee004102774e8ada07a31d1.jpg",
@@ -169,6 +193,7 @@
   },
   {
     "bvid": "BV1Zy4y1K7SH",
+    "category": "前端开发", "topic": "Vue 开发", "skill_tags": ["Vue2","Vue3"],
     "title": "尚硅谷Vue2.0+Vue3.0全套教程丨vuejs从入门到精通",
     "url": "https://www.bilibili.com/video/BV1Zy4y1K7SH/",
     "cover": "https://i0.hdslb.com/bfs/archive/b4280321a071f27430dcb822899d501979cb1925.jpg",
@@ -176,6 +201,7 @@
   },
   {
     "bvid": "BV1a34y167AZ",
+    "category": "后端开发", "topic": "Node.js 服务端", "skill_tags": ["Node.js","npm","Express","Webpack"],
     "title": "黑马程序员Node.js全套入门教程，nodejs新教程含es6模块化+npm+express+webpack+promise等_Nodejs实战案例详解",
     "url": "https://www.bilibili.com/video/BV1a34y167AZ/",
     "cover": "https://i2.hdslb.com/bfs/archive/a35e28d321c55c783526b2382431409935ddfb9f.jpg",
@@ -183,6 +209,7 @@
   },
   {
     "bvid": "BV1fY41177kW",
+    "category": "测试开发", "topic": "性能测试", "skill_tags": ["JMeter","压力测试","负载测试"],
     "title": "【性能测试全集】JMeter 实战教程 - 性能测试、压力测试、负载测试，这可能是B站讲的最好最实用的软件测试教程！(JMeter性能测试实战)",
     "url": "https://www.bilibili.com/video/BV1fY41177kW/",
     "cover": "https://i0.hdslb.com/bfs/archive/8583b074c3791681c409af37ffb54a0b6b6b94f0.png",
@@ -190,6 +217,7 @@
   },
   {
     "bvid": "BV1gr4y1U7CY",
+    "category": "工程化与运维", "topic": "容器部署", "skill_tags": ["Docker"],
     "title": "Docker实战教程，跟架构师学docker，docker入门到大神",
     "url": "https://www.bilibili.com/video/BV1gr4y1U7CY/",
     "cover": "https://i0.hdslb.com/bfs/archive/1837c2df9648b732330e4fa84a59034f08599e33.jpg",
@@ -197,6 +225,7 @@
   },
   {
     "bvid": "BV1hh411D7sb",
+    "category": "数据库与检索", "topic": "全文检索", "skill_tags": ["Elasticsearch","ELK"],
     "title": "【尚硅谷】ElasticSearch教程入门到精通（基于ELK技术栈elasticsearch 7.x+8.x新特性）",
     "url": "https://www.bilibili.com/video/BV1hh411D7sb/",
     "cover": "https://i0.hdslb.com/bfs/archive/13e902bd6ec266746680b42a876fa0d42be179c5.jpg",
@@ -204,6 +233,7 @@
   },
   {
     "bvid": "BV1iF411z7Pu",
+    "category": "数据库与检索", "topic": "关系数据库", "skill_tags": ["MySQL"],
     "title": "黑马程序员MySQL知识精讲+mysql实战案例_零基础mysql数据库入门到高级全套教程",
     "url": "https://www.bilibili.com/video/BV1iF411z7Pu/",
     "cover": "https://i0.hdslb.com/bfs/archive/0a0be2826626427236ebfec7bb199fb6f7c34056.jpg",
@@ -211,6 +241,7 @@
   },
   {
     "bvid": "BV1k44LzPEhU",
+    "category": "人工智能", "topic": "自然语言处理", "skill_tags": ["NLP","Transformer","LSTM","BERT"],
     "title": "NLP零基础教程，nlp自然语言处理，Transformer、LSTM、BERT、llm、大模型训练",
     "url": "https://www.bilibili.com/video/BV1k44LzPEhU/",
     "cover": "https://i0.hdslb.com/bfs/archive/8ae7d6a60947aa60e2438587ff2786d53537ed44.jpg",
@@ -218,6 +249,7 @@
   },
   {
     "bvid": "BV1n84y1i7td",
+    "category": "工程化与运维", "topic": "Linux 运维", "skill_tags": ["Linux","Shell"],
     "title": "黑马程序员新版Linux零基础快速入门到精通，全涵盖linux系统知识、常用软件环境部署、Shell脚本、云平台实践、大数据集群项目实战等",
     "url": "https://www.bilibili.com/video/BV1n84y1i7td/",
     "cover": "https://i2.hdslb.com/bfs/archive/8524e06682ebbe47ec08e922d9743a10f9632378.jpg",
@@ -225,6 +257,7 @@
   },
   {
     "bvid": "BV1qy4y1q728",
+    "category": "数据工程", "topic": "流式计算", "skill_tags": ["Java","Flink"],
     "title": "尚硅谷Java版Flink（深入源码，一套学透）",
     "url": "https://www.bilibili.com/video/BV1qy4y1q728/",
     "cover": "https://i0.hdslb.com/bfs/archive/3adf3816fb45ee188cafd68d6acafa3dcaad3166.jpg",
@@ -232,6 +265,7 @@
   },
   {
     "bvid": "BV1ra4y1H7ih",
+    "category": "前端开发", "topic": "Vue 开发", "skill_tags": ["Vue3"],
     "title": "尚硅谷Vue.JS教程快速入门到项目实战（Vue3/VueJS技术详解）",
     "url": "https://www.bilibili.com/video/BV1ra4y1H7ih/",
     "cover": "https://i0.hdslb.com/bfs/archive/ebe48450a325b25abb3980e7f83f6d185bb62a5c.png",
@@ -239,6 +273,7 @@
   },
   {
     "bvid": "BV1tDsgzxECr",
+    "category": "后端开发", "topic": "Python 基础", "skill_tags": ["Python"],
     "title": "python零基础教程，Python入门到大神，AI人工智能必备",
     "url": "https://www.bilibili.com/video/BV1tDsgzxECr/",
     "cover": "https://i0.hdslb.com/bfs/archive/b52a852715983c41eeffd35b7cdc7eee3bdece25.jpg",
@@ -246,6 +281,7 @@
   },
   {
     "bvid": "BV1vr4y1677k",
+    "category": "数据工程", "topic": "消息系统", "skill_tags": ["Kafka"],
     "title": "【尚硅谷】Kafka3.x教程（从入门到调优，深入全面）",
     "url": "https://www.bilibili.com/video/BV1vr4y1677k/",
     "cover": "https://i1.hdslb.com/bfs/archive/2320107cfc4c2797ddadf8faf98773bc91928056.jpg",
@@ -253,6 +289,7 @@
   },
   {
     "bvid": "BV1wy4y1D7JT",
+    "category": "前端开发", "topic": "React 开发", "skill_tags": ["React"],
     "title": "尚硅谷React教程（已加更新版内容，B站最火）",
     "url": "https://www.bilibili.com/video/BV1wy4y1D7JT/",
     "cover": "https://i0.hdslb.com/bfs/archive/b103bbac63e44574a99b8baa48d5a87c0dd211c7.jpg",
@@ -260,6 +297,7 @@
   },
   {
     "bvid": "BV1xE41177Lh",
+    "category": "后端开发", "topic": "Python Web", "skill_tags": ["Python","FastAPI"],
     "title": "FastAPI教程第一季：萌新（最快python异步并发web框架之一）",
     "url": "https://www.bilibili.com/video/BV1xE41177Lh/",
     "cover": "https://i1.hdslb.com/bfs/archive/7bbbbc8205ddcf7b36d5da3f2bddb705c774d4e4.jpg",

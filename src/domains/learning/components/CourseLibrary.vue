@@ -2,9 +2,12 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores'
+import { getApiMode } from '@/api/config'
 import D3Treemap from '@/shared/visualization/D3Treemap.vue'
+import D3ChordDiagram from '@/shared/visualization/D3ChordDiagram.vue'
+import { courseSkillPairs } from '../course-skill-pairs'
 import { Icon } from '@iconify/vue'
-import { readCourseCatalog, readLearningCourse, readChapterRecords, writeChapter } from '../courses'
+import { publicCatalog, readCourseCatalog, readLearningCourse, readChapterRecords, writeChapter } from '../courses'
 import type { LearningCourse, LearningChapter, ChapterRecord, CourseCategoryOption } from '@/api/learning'
 
 const route = useRoute(), router = useRouter(), user = useUserStore()
@@ -20,7 +23,16 @@ function catalogText(raw?: string | null, fallback = '资料文字待核对') {
   return /[\u0080-\u009f\ufffd]/.test(raw) || raw.includes('äººå·¥') ? fallback : raw
 }
 const aggregates = computed(() => categoryOptions.value.map(c => ({id: c.value, name: c.label, count: c.course_count})))
-function selectCategory(value: string) { category.value = value; search() }
+function selectCategory(value: string) { category.value = value; topic.value = ''; search() }
+const demoCatalog = getApiMode() === 'mock'
+const topic = ref(''), sourceGroup = ref('')
+const scopedCatalog = computed(() => publicCatalog.filter(c => !sourceGroup.value || c.source_group === sourceGroup.value))
+const topicOptions = computed(() => {
+  if (!category.value || !demoCatalog) return []
+  const counts = new Map<string, number>()
+  for (const c of scopedCatalog.value) if (c.category === category.value && c.topic) counts.set(c.topic, (counts.get(c.topic) || 0) + 1)
+  return Array.from(counts, ([name, count]) => ({name, count}))
+})
 function cover(item: LearningCourse) {
   const url = material(item.thumbnail_url)
   // Seeded random stock imagery is decoration, not an actual course cover.
@@ -28,6 +40,12 @@ function cover(item: LearningCourse) {
   return url
 }
 const keyword = ref(''), category = ref(''), page = ref(1), limit = 6
+const appliedKeyword = ref('')
+const skillGraph = computed(() => courseSkillPairs(demoCatalog ? scopedCatalog.value.filter(c =>
+  (!category.value || c.category === category.value) &&
+  (!topic.value || c.topic === topic.value) &&
+  c.title.toLowerCase().includes(appliedKeyword.value.toLowerCase())
+) : []))
 const listLoading = ref(false), listError = ref('')
 const course = ref<LearningCourse | null>(null), detailLoading = ref(false), detailError = ref('')
 const records = ref<ChapterRecord[]>([]), recordsReady = ref(false), progressError = ref('')
@@ -62,7 +80,7 @@ async function loadList() {
   listLoading.value = true; listError.value = ''; courses.value = []; total.value = 0
   categoryOptions.value = []; catalogTotal.value = 0
   try {
-    const res = await readCourseCatalog({keyword: keyword.value.trim(), category: category.value, limit, offset: (page.value - 1) * limit})
+    const res = await readCourseCatalog({keyword: appliedKeyword.value, category: category.value, topic:topic.value, sourceGroup:sourceGroup.value, limit, offset: (page.value - 1) * limit})
     if (!res.success || !res.data || !Array.isArray(res.data.courses)) throw new Error('课程目录未能读取，请重试')
     if (!Array.isArray(res.data.category_options) || res.data.catalog_summary?.scope !== 'all_courses'
       || !Number.isInteger(res.data.catalog_summary.total) || res.data.catalog_summary.total < 0
@@ -145,7 +163,7 @@ async function toggle(chapter: LearningChapter) {
     : readable && marked(chapter) === completed ? '已从服务端核对本人记录。' : '保存结果尚未核对，请重新读取。'
   saving.value = ''
 }
-function search() { page.value = 1; void loadList() }
+function search() { appliedKeyword.value = keyword.value.trim(); page.value = 1; void loadList() }
 function selectCourse(id: string) { void router.replace({query: {...route.query, course_id: id}}) }
 function back() { const query = {...route.query}; delete query.course_id; void router.replace({query}) }
 watch(selected, () => { void loadDetail() })
@@ -163,10 +181,16 @@ onBeforeUnmount(() => { alive = false; ++listEpoch; ++detailEpoch; ++recordEpoch
       <form class="course-tools" @submit.prevent="search">
         <label>课程标题<input v-model="keyword" maxlength="200" type="search" placeholder="搜索你想学习的课程" /></label>
         <button type="submit" :disabled="listLoading">搜索课程</button>
+        <label v-if="demoCatalog">课程来源<select v-model="sourceGroup" @change="selectCategory('')"><option value="">全部来源</option><option>B站教学视频</option><option>中文大学课程</option><option>MIT 公开课</option></select></label>
       </form>
       <nav v-if="!listLoading && !listError" class="lc-filters" aria-label="课程分类">
         <button class="lc-filter-btn" :class="{'lc-filter-btn--active': !category}" :aria-pressed="!category" @click="selectCategory('')">全部</button>
         <button v-for="item in categoryOptions" :key="item.value" class="lc-filter-btn" :class="{'lc-filter-btn--active': category === item.value}" :aria-pressed="category === item.value" @click="selectCategory(item.value)">{{ item.label }} <span>{{ item.course_count }}</span></button>
+      </nav>
+      <nav v-if="topicOptions.length" class="lc-filters" aria-label="技术方向">
+        <strong>{{ category }} · 技术方向</strong>
+        <button class="lc-filter-btn" :aria-pressed="!topic" @click="topic=''; search()">全部方向</button>
+        <button v-for="option in topicOptions" :key="option.name" class="lc-filter-btn" :class="{'lc-filter-btn--active':topic===option.name}" :aria-pressed="topic===option.name" @click="topic=option.name; search()">{{ option.name }} <span>{{ option.count }}</span></button>
       </nav>
       <p class="course-boundary">章节已学由你主动记录；打开材料不会自动记录进度，也不代表能力已验证。</p>
       <p v-if="!recordsReady && !progressError" class="course-record-loading" role="status">正在读取本人学习记录…</p>
@@ -180,8 +204,9 @@ onBeforeUnmount(() => { alive = false; ++listEpoch; ++detailEpoch; ++recordEpoch
             <div class="lc-viz__chart-wrap"><D3Treemap :categories="[]" :courses="[]" :aggregates="aggregates" @select-category="selectCategory" /></div>
           </div>
           <div class="lc-viz__chord">
-            <div class="lc-viz__panel-head"><h2>技能亲和力弦图</h2><p>岗位所需技能的共现关系</p></div>
-            <div class="lc-relation-pending" role="status"><Icon icon="lucide:network" :width="48" aria-hidden="true" /><strong>技能关系资料暂未提供</strong><p>有可核对的关系资料后再展示；不影响你浏览课程。</p></div>
+            <div class="lc-viz__panel-head"><h2>课程技能共现弦图</h2><p v-if="demoCatalog">当前筛选中 {{ skillGraph.tagged }} 门课程有技能标签。连线越粗，同时涉及两项技能的课程越多；图中最多展示 12 项技能。</p><p v-else>根据同一门课程明确标注的技能统计。</p></div>
+            <div v-if="skillGraph.nodes.length" class="lc-viz__chart-wrap"><D3ChordDiagram evidence="courses" :nodes="skillGraph.nodes" :matrix="skillGraph.matrix" :pair-courses="skillGraph.pairCourses" /></div>
+            <div v-else class="lc-relation-pending" role="status"><Icon icon="lucide:network" :width="42" aria-hidden="true" /><strong>{{ !demoCatalog ? '课程服务暂未提供技能共现数据' : skillGraph.tagged ? '尚无成对出现的技能' : '当前筛选暂无带技能标签的课程' }}</strong><p>{{ !demoCatalog ? '不使用演示课程推算正式目录。' : '可以调整分类或搜索词，查看其他课程。' }}</p></div>
           </div>
         </section>
         <p class="course-total">找到 {{ total }} 门课程</p>
